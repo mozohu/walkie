@@ -13,6 +13,8 @@ Type=simple
 WorkingDirectory=%h/agent-web
 # PATH 要找得到 node（20 以上）、claude、codex、python3、sudo。
 # node 用 nvm／fnm 裝的：`dirname $(command -v node)` 的結果加在最前面
+# 家目錄的 ~/bin、~/.local/bin 不用寫在這裡：server.mjs 啟動 agent 時會自己補（存在才加），
+# 放在 ~/bin 的維運指令（例如 ssh 進機台的小工具）agent 才找得到。
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=%h/agent-web/secrets.env
 ExecStart=/usr/bin/env node %h/agent-web/server.mjs

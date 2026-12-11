@@ -56,7 +56,7 @@ systemd → nginx＋HTTPS → 驗收。設定範例在 [`examples/`](examples/)�
 ```bash
 export NODE=$(command -v node)
 for t in features users admin admin_default authlogin inject inject_api approval uploads push update logo usage remote \
-         judge_settings mic_button share_target; do python3 test/${t}_test.py | tail -1; done
+         judge_settings mic_button share_target sso; do python3 test/${t}_test.py | tail -1; done
 node test/selection-read.test.mjs
 ```
 

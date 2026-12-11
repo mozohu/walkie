@@ -79,6 +79,19 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; paddin
    標頭那條底線在所有頁籤下方連成一條，整排才看得出是同一列頁籤。 */
 .tabs { display: flex; gap: 0; flex: 1; overflow-x: auto; scrollbar-width: none; align-self: flex-end; margin-bottom: -9px; }
 .tabs::-webkit-scrollbar { display: none; }
+/* 頁籤可以拖曳調整左右順序（2026-12-11 維護者：「做成可以拖曳左右調整位置」「調整完要記住」）。
+   手機不用 HTML5 drag（行動瀏覽器支援很差），改用 pointer events：
+   長按 220ms 才進入拖曳，才不會跟「點一下切換 agent」和「整排水平捲動」打架。 */
+/* 手機上「直接橫滑＝捲動整排」和「長按＝拖曳排序」要並存，所以 touch-action 不能鎖死：
+   鎖 pan-y 的話拖得動但捲不動（2026-12-11 維護者：「不然我如何捲到後面的 agent」）；
+   放著不管又會被瀏覽器把水平手勢接手、拖不動（同日稍早「有震動，但是無法拖曳」）。
+   解法是只在長按成立之後才擋捲動——見 makeTabDraggable 裡的 touchmove（passive: false）。
+   touch 事件有隱含 capture：touchmove／touchend 一律送回 touchstart 的那個元素，
+   所以手指移出頁籤之後照樣擋得到。 */
+.tabs .tab.dragging { opacity: .9; transform: scale(1.04); box-shadow: 0 6px 18px rgba(0,0,0,.28);
+  position: relative; z-index: 5; cursor: grabbing; }
+.tabs.dragmode { cursor: grabbing; }
+.tabs.dragmode .tab:not(.dragging) { transition: transform .12s ease; }
 .tab { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted);
   border: 1px solid var(--line); border-radius: 10px 10px 0 0;
   background: var(--tab-off); color: var(--tab-off-ink); padding: 7px 14px 8px; position: relative; top: 1px; }
@@ -100,6 +113,59 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; paddin
 .install-box a, .install-box button { display: block; width: 100%; text-align: left; border: none; background: transparent; color: var(--accent); padding: 8px 10px; border-radius: 6px; font: inherit; text-decoration: none; font-weight: 600; }
 .install-box .ios { font-size: 13px; color: var(--muted); padding: 6px 10px; line-height: 1.5; }
 #login .install-box { margin-top: 28px; border: 1px solid var(--line); border-radius: 10px; }
+/* 左上角 logo 點開＝這台主機的服務入口（清單向 /portal/services.json 要，和 portal 頁同一份設定）。
+   12-11 維護者：「左上角的 logo，展開 host 的 portal 服務管理清單。點擊可 sso 登入。」
+   同網域共用 sso_session，所以點進去的服務不用再登入一次。 */
+.logo-btn { flex: 0 0 auto; border: 0; background: transparent; padding: 0; line-height: 0;
+  align-self: flex-end; margin-bottom: -3px; border-radius: 8px; }
+.logo-btn:hover { background: var(--tool-bg); }
+.logo-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 2px; }
+.svcmenu { position: absolute; left: 12px; top: 52px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.15); padding: 8px; z-index: 30;
+  min-width: 260px; max-width: min(92vw, 340px); max-height: min(70vh, 560px); overflow-y: auto; }
+.svcmenu .svc-title { font-size: 12px; color: var(--muted); padding: 2px 8px 8px; }
+.svcmenu .svc-grp { font-size: 12px; color: var(--muted); padding: 8px 8px 4px; border-top: 1px solid var(--line); margin-top: 4px; }
+.svcmenu .svc-grp:first-of-type { border-top: 0; margin-top: 0; }
+.svcmenu a.svc { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px;
+  color: var(--ink); text-decoration: none; }
+.svcmenu a.svc:hover { background: var(--tool-bg); }
+.svcmenu a.svc[aria-current=page] { color: var(--accent); font-weight: 600; }
+.svcmenu a.svc svg { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; opacity: .85; }
+.svcmenu .svc-nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 待辦面板（2026-12-11 維護者：「walkie 做一個待辦管理功能，結合現有的工作管理系統」）。
+   真相來源是工單庫（Backlog），這裡只做匯整與入口，不另存一份待辦。
+   資料由瀏覽器直接打工單庫的 GraphQL 端點（TODO_GRAPHQL）——同網域才帶得到登入 cookie，
+   所以不需要 Walkie 代理、也不必給 Walkie 任何工單庫權限。 */
+.todo-btn { position: relative; border: none; background: transparent; color: var(--muted); font-size: 17px; padding: 4px 6px; }
+.todo-btn .badge { position: absolute; top: -2px; right: -2px; min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 9px; background: var(--accent); color: #fff; font-size: 11px; line-height: 16px; font-weight: 600; }
+.todo { position: absolute; right: 12px; top: 52px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 8px; z-index: 30;
+  width: min(92vw, 420px); max-height: min(76vh, 620px); overflow-y: auto; }
+.todo h4 { margin: 10px 8px 4px; font-size: 12px; color: var(--muted); font-weight: 600;
+  border-top: 1px solid var(--line); padding-top: 10px; }
+.todo h4:first-of-type { border-top: 0; margin-top: 2px; padding-top: 2px; }
+.todo .ti { display: block; padding: 7px 8px; border-radius: 8px; color: var(--ink); text-decoration: none; }
+.todo .ti:hover { background: var(--tool-bg); }
+.todo .ti .tt { display: flex; align-items: center; gap: 6px; }
+.todo .ti .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo .st { flex: none; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: var(--tool-bg); color: var(--muted); }
+.todo .st.hot { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); }
+.todo .sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.todo .acts { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.todo .acts button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.todo .acts button:hover { border-color: var(--accent); color: var(--accent); }
+.todo .acts button.warn { color: #c0392b; border-color: color-mix(in srgb, #c0392b 35%, var(--line)); }
+.todo .acts button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+.todo .acts button[disabled] { opacity: .5; }
+.todo .err-row { margin: 4px 8px 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px;
+  background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+.todo .msg { font-size: 13px; color: var(--muted); padding: 10px 8px; line-height: 1.6; }
+.todo .msg a { color: var(--accent); }
+.svcmenu .svc-msg { font-size: 13px; color: var(--muted); padding: 8px; line-height: 1.5; }
+.svcmenu .svc-msg a { color: var(--accent); }
 .menu .info { font-size: 12px; color: var(--muted); padding: 6px 10px; word-break: break-all; border-top: 1px solid var(--line); margin-top: 4px; }
 main { flex: 1; overflow-y: auto; overscroll-behavior: contain; }
 #log { max-width: 860px; margin: 0 auto; padding: 16px 16px 24px; display: flex; flex-direction: column; gap: 10px; }
@@ -381,7 +447,12 @@ dialog#askDlg::backdrop { background: rgba(0,0,0,.45); }
 .plogo.claude { fill: #D97757; }
 .voice-push.on { background: #15803d; border-color: #15803d; color: #fff; }          /* 語音模式 */
 .voice-push.talking { background: #b91c1c; border-color: #b91c1c; color: #fff; transform: scale(1.06); }   /* 按著收音中 */
-textarea.voice-error { border-color: var(--err); color: var(--err); }
+/* 語音的狀態訊息（沒聽到、網路斷線…）走提示字，不是輸入內容：
+   以前是直接寫進 input.value，使用者一按送出就把「沒聽到，再按住說一次」送給 agent，
+   而且連自己打的字也被染成紅色（維護者 2026-12-06 回報）。 */
+textarea.voice-error { border-color: var(--err); }
+textarea.voice-error::placeholder { color: var(--err); opacity: 1; }
+textarea.voice-hint::placeholder { color: var(--warn); opacity: 1; }
 /* 文字模式圈選後浮出的朗讀鈕（念完或停止就收起來） */
 #selSpeak { position: fixed; z-index: 40; border: none; border-radius: 999px; padding: 10px 15px; font-size: 15px; font-weight: 700;
   background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(0,0,0,.28); max-width: 70vw; white-space: nowrap; }
@@ -420,12 +491,17 @@ select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
   <div class="install-box" id="installLogin"></div>
 </div>
 <header id="hdr" hidden>
-  <img class="app-logo" id="appLogo" src="icons/logo.png?v={{ICON_V}}" alt="{{APP_NAME}}" title="{{APP_NAME}}" width="30" height="30">
+  <button class="logo-btn" id="logoBtn" aria-haspopup="true" aria-expanded="false" aria-label="{{APP_NAME}}：這台主機的服務入口">
+    <img class="app-logo" id="appLogo" src="icons/logo.png?v={{ICON_V}}" alt="{{APP_NAME}}" title="{{APP_NAME}}" width="30" height="30">
+  </button>
   <div class="tabs" id="tabs"></div>
   <span class="conn" id="conn"></span>
   <button class="upd-btn" id="updBtn" hidden title="伺服器有新版，點一下重新載入（對話與草稿都會保留）">更新版本</button>
+  <button class="todo-btn" id="todoBtn" aria-label="待辦" title="待辦：工單與目前在做的事">☑<span class="badge" id="todoBadge" hidden>0</span></button>
   <button class="menu-btn" id="menuBtn" aria-label="選單">⋯</button>
 </header>
+<div class="svcmenu" id="svcMenu" hidden></div>
+<div class="todo" id="todoPanel" hidden></div>
 <div class="menu" id="menu" hidden>
   <!-- 12-02 維護者：「第一層就可以進行所有功能的列出，就是之前那樣比較好，只是重新整理合併一下」
        「我希望第一層也能呈現一些資訊」→ 單層選單，每一項右邊直接寫出目前狀態，
@@ -671,8 +747,18 @@ async function api(path, body) {
   return j;
 }
 
-function showLogin() {
+// 單一登入（伺服器有設 SSO_USERINFO_URL 才有這條路）：同網域的 SSO 已登入就直接換本站 cookie，不顯示 Google 登入。
+// 每次載入頁面只試一次，換不到（沒開、沒登入 SSO、不在帳號清單）就照舊顯示 Google 登入。
+let ssoTried = false;
+async function trySso() {
+  if (ssoTried) return false;
+  ssoTried = true;
+  try { return (await fetch('api/auth/sso', { method: 'POST', credentials: 'same-origin', headers: { 'X-Agent-Web': '1' } })).ok; }
+  catch { return false; }
+}
+async function showLogin() {
   if (es) { es.close(); es = null; }
+  if (await trySso()) { boot().then(voiceShortcut).then(consumeShare); return; }
   $('#login').style.display = 'block';
   for (const id of ['#hdr', '#main', '#ftr']) $(id).hidden = true;
   initGoogle();
@@ -742,9 +828,29 @@ function logoSvg(a) {
 }
 const nick = a => a.name.split(/\s+/)[0];
 
+// 使用者自訂的頁籤順序（只記在這台裝置，和主題、工具列同一套做法）。
+// 存的是 agent id 的排列；新增的 agent 沒在裡面，排到最後面。
+const TAB_ORDER_KEY = 'aw-tab-order';
+function savedTabOrder() {
+  try { const v = JSON.parse(localStorage.getItem(TAB_ORDER_KEY) || '[]'); return Array.isArray(v) ? v : []; }
+  catch { return []; }
+}
+function saveTabOrder(ids) {
+  try { localStorage.setItem(TAB_ORDER_KEY, JSON.stringify(ids)); } catch {}
+}
+function orderedAgents() {
+  const ord = savedTabOrder(), pos = new Map(ord.map((id, i) => [id, i]));
+  // 沒排過的排在後面，彼此維持伺服器給的順序
+  return agents.map((a, i) => [a, pos.has(a.id) ? pos.get(a.id) : ord.length + i])
+    .sort((x, y) => x[1] - y[1]).map(x => x[0]);
+}
+
+let tabDragging = false;   // 拖曳中不要重畫，不然會把手上那顆蓋掉
+
 function renderTabs() {
+  if (tabDragging) return;
   const box = $('#tabs'); box.textContent = '';
-  for (const a of agents) {
+  for (const a of orderedAgents()) {
     const b = document.createElement('button');
     b.className = 'tab' + (a.id === current ? ' active' : '') + (a.remote && !a.online ? ' offline' : '');
     b.innerHTML = `<span class="dot ${a.status}"></span>` + logoSvg(a);
@@ -752,12 +858,76 @@ function renderTabs() {
     b.title = a.remote ? `${a.name} · ${a.online ? tt('在線') : tt('不在線')}` : `${a.name} · ${a.model || ''}`;
     b.setAttribute('aria-label', `${nick(a)} ${PRODUCT[a.provider] || a.provider}`);
     b.onclick = () => {
+      if (b.dataset.dragged) { delete b.dataset.dragged; return; }   // 剛拖完的那一下不算點擊
       if (a.id === current) return;
       select(a.id);
     };
+    b.dataset.id = a.id;
+    makeTabDraggable(b);
     box.append(b);
   }
   if (typeof V !== 'undefined' && V.on) renderVoiceAgents();
+}
+
+// 長按拖曳：220ms 內放開＝一般點擊；按住不動超過 220ms 才進拖曳模式。
+// 手指一開始就明顯橫移（> 8px）視為想捲動整排，直接放棄，不搶走捲動。
+// ★move／up 綁在 document 上：拖曳時游標一定會離開原本那顆頁籤，綁在元素上會收不到
+//   （第一版還綁了 pointerleave 去清理，等於一移動就自己取消，拖不動）。
+function makeTabDraggable(el) {
+  let timer = null, startX = 0, startY = 0, dragging = false, box = null;
+
+  const onMove = e => {
+    if (!dragging) return;
+    e.preventDefault();
+    const others = [...box.children].filter(c => c !== el);
+    for (const c of others) {                       // 落在哪一顆的左半／右半，就插在它前面／後面
+      const r = c.getBoundingClientRect();
+      if (e.clientX >= r.left && e.clientX <= r.right) {
+        box.insertBefore(el, e.clientX < r.left + r.width / 2 ? c : c.nextSibling);
+        break;
+      }
+    }
+  };
+
+  const onUp = () => {
+    document.removeEventListener('pointermove', onMove, { passive: false });
+    document.removeEventListener('pointerup', onUp);
+    document.removeEventListener('pointercancel', onUp);
+    clearTimeout(timer); timer = null;
+    if (!dragging) return;
+    dragging = false; tabDragging = false;
+    el.classList.remove('dragging'); box.classList.remove('dragmode');
+    saveTabOrder([...box.children].map(c => c.dataset.id).filter(Boolean));
+    el.dataset.dragged = '1';                       // 讓接著觸發的 click 知道這是拖曳不是點擊
+    renderTabs();                                   // 用存好的順序重畫，狀態才跟得上
+  };
+
+  const preMove = e => {                            // 還沒進拖曳模式就明顯滑動＝想捲動或捲頁，取消長按
+    // 手指按著難免微抖，門檻放寬到 12px，免得長按還沒成立就被自己取消
+    if (timer && (Math.abs(e.clientX - startX) > 12 || Math.abs(e.clientY - startY) > 12)) {
+      clearTimeout(timer); timer = null;
+      document.removeEventListener('pointermove', preMove);
+    }
+  };
+
+  // 長按成立後才擋瀏覽器的捲動；成立前完全不擋，手指橫滑照樣捲得動整排。
+  // 必須 passive: false，preventDefault 才有效。
+  el.addEventListener('touchmove', e => { if (dragging) e.preventDefault(); }, { passive: false });
+
+  el.addEventListener('pointerdown', e => {
+    if (e.button !== undefined && e.button !== 0) return;
+    startX = e.clientX; startY = e.clientY; box = el.parentElement;
+    document.addEventListener('pointermove', preMove);
+    document.addEventListener('pointermove', onMove, { passive: false });
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
+    timer = setTimeout(() => {
+      document.removeEventListener('pointermove', preMove);
+      dragging = true; tabDragging = true;
+      el.classList.add('dragging'); box.classList.add('dragmode');
+      navigator.vibrate?.(10);
+    }, 220);
+  });
 }
 
 function select(id) {
@@ -1285,12 +1455,28 @@ function scrollBottom(force) { const m = $('#main'); if (force || stick) m.scrol
 // ── 輸入 ──
 const input = $('#input');
 function autosize() { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, innerHeight * 0.4) + 'px'; }
-input.addEventListener('input', () => { autosize(); try { sessionStorage.setItem('aw-draft-' + current, input.value); } catch {} });
-function setComposerText(text, error = false) {
+// 使用者一開始打字就把語音的狀態提示收掉（紅框留著會讓人以為自己打的字有問題）
+input.addEventListener('input', () => { if (V.errShown) V.errShown = false; clearComposerHint(); autosize(); try { sessionStorage.setItem('aw-draft-' + current, input.value); } catch {} });
+const INPUT_PLACEHOLDER = input.getAttribute('placeholder') || '';
+// 真的要放進輸入框的內容（辨識出來的字、草稿）走這支。
+// ★ 不要拿它顯示狀態訊息：那會變成使用者按下送出時真的送出去的內容。
+function setComposerText(text) {
   input.value = String(text || '');
-  input.classList.toggle('voice-error', error);
+  clearComposerHint();
   autosize();
   try { sessionStorage.setItem('aw-draft-' + current, input.value); } catch {}
+}
+// 語音的狀態訊息（沒聽到、網路斷線、網路回來了…）走提示字，不碰輸入內容。
+//   kind: 'error' 紅色、其他橘色提示；msg 留空＝還原原本的提示字
+function setComposerHint(msg, kind = 'hint') {
+  if (!msg) return clearComposerHint();
+  input.placeholder = String(msg);
+  input.classList.toggle('voice-error', kind === 'error');
+  input.classList.toggle('voice-hint', kind !== 'error');
+}
+function clearComposerHint() {
+  input.placeholder = INPUT_PLACEHOLDER;
+  input.classList.remove('voice-error', 'voice-hint');
 }
 input.addEventListener('keydown', e => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229 && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); sendMsg(); }
@@ -1931,6 +2117,267 @@ async function loadUsage(fresh) {
   ls.addEventListener('change', () => { if (ls.value !== I18N.lang) I18N.set(ls.value); });
 }
 $('#menuBtn').onclick = e => { e.stopPropagation(); paintMenuAgent(); $('#menu').hidden = !$('#menu').hidden; if (!$('#menu').hidden) { loadHostInfo(); loadUsage(false); } };
+// ── 左上角 logo：這台主機的服務入口 ───────────────────────────────────────────
+// 清單向 /portal/services.json 要（sso-gateway，和 /portal/ 頁面同一份 config），
+// 所以新增服務只要改那邊的 portal.<host>.json，這裡不用動。
+// 同網域共用 sso_session cookie，點進去的服務不必再登入一次。
+// ICONS 整份取自 sso-gateway src/public/portal/index.html；那邊改了，這裡整段換。
+const ICONS = {
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
+  chat: '<path d="M4 5h16v11H9l-5 4z"/>',
+  ticket: '<path d="M4 7a2 2 0 002-2h12a2 2 0 002 2v3a2 2 0 000 4v3a2 2 0 01-2 2H6a2 2 0 01-2-2v-3a2 2 0 000-4z"/><path d="M9 9h6M9 13h6"/>',
+  folder: '<path d="M3 6a1 1 0 011-1h5l2 2h9a1 1 0 011 1v10a1 1 0 01-1 1H4a1 1 0 01-1-1z"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="1.5"/><path d="M3 7l9 6 9-6"/>',
+  flow: '<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M9 6h4a2 2 0 012 2v7"/>',
+  radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><path d="M12 12l6-6"/>',
+  pen: '<path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/>',
+  film: '<rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+  slides: '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/>',
+  speaker: '<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9a4 4 0 010 6"/>',
+  git: '<circle cx="6" cy="6" r="2"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="8" r="2"/><path d="M6 8v8M18 10c0 4-6 3-11 6"/>',
+  server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+  db: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/>',
+  check: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 12l3 3 5-6"/>',
+  flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 002 3h10a2 2 0 002-3l-5-9V3"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 4.5a3.5 3.5 0 010 7M18 14c2 .8 3 3 3 6"/>',
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0014 0M12 18v3"/>',
+  box: '<path d="M3 7l9-4 9 4v10l-9 4-9-4z"/><path d="M3 7l9 4 9-4M12 11v10"/>',
+  home: '<path d="M4 11l8-7 8 7v9H4z"/><path d="M10 20v-6h4v6"/>',
+  music: '<path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/>',
+  face: '<circle cx="12" cy="12" r="9"/><path d="M9 10h.01M15 10h.01M8.5 15a5 5 0 007 0"/>',
+  bell: '<path d="M6 16V11a6 6 0 0112 0v5l2 2H4z"/><path d="M10 21h4"/>',
+  network: '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v5M12 12l-6 5M12 12l6 5"/>',
+  app: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
+};
+let svcData = null, svcLoading = false;
+
+async function loadServices() {
+  if (svcData || svcLoading) return;
+  svcLoading = true;
+  const box = $('#svcMenu');
+  box.innerHTML = '<div class="svc-msg">載入中…</div>';
+  try {
+    const r = await fetch('/portal/services.json', { credentials: 'include' });
+    if (r.status === 401) {
+      box.innerHTML = '<div class="svc-msg">服務入口需要先登入。<br><a href="/portal/" target="_blank" rel="noopener">前往服務入口登入 →</a></div>';
+      return;
+    }
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    svcData = await r.json();
+    paintServices();
+  } catch (e) {
+    // 本機直連（127.0.0.1:3960）或沒裝 portal 時會走到這裡，不要讓它看起來像壞掉
+    box.innerHTML = '<div class="svc-msg">這台主機沒有服務入口（' + esc(String(e.message || e)) + '）</div>';
+  } finally {
+    svcLoading = false;
+  }
+}
+
+function paintServices() {
+  const box = $('#svcMenu');
+  const here = location.pathname;
+  let html = '<div class="svc-title">' + esc(svcData.title || '服務入口') + '</div>';
+  for (const g of svcData.groups || []) {
+    html += '<div class="svc-grp">' + esc(g.name || '') + '</div>';
+    for (const it of g.items || []) {
+      // 目前就停在這個服務（例如 Walkie 自己）→ 標出來，不另開分頁
+      const cur = it.path && here.startsWith(it.path) ? ' aria-current="page"' : '';
+      const tgt = cur ? '' : ' target="_blank" rel="noopener"';
+      html += `<a class="svc" href="${esc(it.path || '#')}"${tgt}${cur} title="${esc(it.note || it.name || '')}">`
+        + `<svg viewBox="0 0 24 24">${ICONS[it.icon] || ICONS.app}</svg>`
+        + `<span class="svc-nm">${esc(it.name)}</span></a>`;
+    }
+  }
+  box.innerHTML = html;
+}
+
+// ── 待辦：匯整工單庫與目前在做的事 ───────────────────────────────────────────
+// 真相來源是工單庫本身，這裡不另存一份。端點與操作者代號由伺服器設定給
+//（TODO_GRAPHQL／TODO_AGENT_ID），瀏覽器直接打、同網域帶登入 cookie，
+// 所以不必經 Walkie 代理，也不用給 Walkie 任何工單庫權限。沒設＝不顯示待辦鈕。
+const TODO_Q = `{ backlogItems(limit:80) { id title status needs維護者Action assignees
+  availableEvents updatedAt category priority } }`;
+const ST_TEXT = { pending: '待核准', approved: '待開工', in_progress: '進行中',
+  pending_review: '待驗收', awaiting_decision: '待決策', done: '完成', cancelled: '取消' };
+// 工單事件 → 按鈕文字；warn＝destructive，按下去要再確認一次
+const EV = {
+  APPROVE: { t: '核准' }, REJECT: { t: '否決', warn: 1 },
+  START: { t: '開工' }, SUBMIT: { t: '提交' }, SUBMIT_RESULT: { t: '提交成果' },
+  ACCEPT: { t: '驗收通過' }, REVISE: { t: '退回修改', warn: 1 },
+  PROCEED: { t: '照這樣做' }, REQUEST_DECISION: { t: '請求決策' },
+  ABORT: { t: '中止', warn: 1 }, CANCEL: { t: '取消', warn: 1 }, DELETE: { t: '刪除', warn: 1 },
+  ADD_COMMENT: { t: '留言', skip: 1 },   // 要打字，面板上不放快速鈕
+};
+let todoData = null, todoAt = 0, todoLoading = false, todoCfg = null;
+
+async function loadTodo(force) {
+  if (todoLoading || (!force && todoData && Date.now() - todoAt < 60000)) return todoData;
+  todoLoading = true;
+  try {
+    if (!todoCfg?.url) throw new Error('沒有設定工單庫端點');
+    const r = await fetch(todoCfg.url, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'agent-web' },
+      body: JSON.stringify({ query: TODO_Q }),
+    });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (d.errors) throw new Error(d.errors[0]?.message || 'GraphQL 錯誤');
+    todoData = (d.data?.backlogItems || []).filter(i => !['done', 'cancelled'].includes(i.status));
+    todoAt = Date.now();
+    return todoData;
+  } finally { todoLoading = false; }
+}
+
+function todoGroups(items) {
+  const mine = items.filter(i => i.needs維護者Action);
+  const run = items.filter(i => !i.needs維護者Action && i.status === 'in_progress');
+  const todo = items.filter(i => !i.needs維護者Action && i.status === 'approved');
+  const rest = items.filter(i => !i.needs維護者Action && !['in_progress', 'approved'].includes(i.status));
+  return [['★ 等你處理', mine, 1], ['進行中', run, 0], ['已核准，待開工', todo, 0], ['其他未結案', rest, 0]];
+}
+
+function paintTodo(items) {
+  const box = $('#todoPanel');
+  // agent 現在在做什麼（Walkie 自己就知道，不用問別人）
+  const busy = agents.filter(a => a.status === 'working');
+  let html = '';
+  if (busy.length) {
+    html += '<h4>agent 正在跑</h4>' + busy.map(a =>
+      `<div class="ti"><div class="tt"><span class="dot working"></span>`
+      + `<span class="nm">${esc(a.name)}</span><span class="st hot">工作中</span></div></div>`).join('');
+  }
+  for (const [title, list, hot] of todoGroups(items)) {
+    if (!list.length) continue;
+    html += `<h4>${esc(title)}（${list.length}）</h4>`;
+    html += list.map(i => {
+      const ev = (i.availableEvents || []).join('、');
+      const who = (i.assignees || []).join('、');
+      const sub = [ST_TEXT[i.status] || i.status, who && ('指派：' + who), ev && ('可做：' + ev)].filter(Boolean).join('　');
+      const acts = (i.availableEvents || []).filter(e => EV[e] && !EV[e].skip)
+        .map(e => `<button data-ev="${esc(e)}" data-id="${esc(i.id)}"${EV[e].warn ? ' class="warn"' : ''}>${esc(EV[e].t)}</button>`).join('');
+      return `<div class="ti">`
+        + `<a class="tt" href="${esc(todoCfg?.home || '#')}${esc(i.id)}" title="${esc(i.title)}" style="text-decoration:none;color:inherit">`
+        + `<span class="nm">${esc(i.title)}</span>`
+        + `<span class="st${hot ? ' hot' : ''}">${esc(ST_TEXT[i.status] || i.status)}</span></a>`
+        + `<div class="sub">${esc(sub)}</div>`
+        + `<div class="acts">${acts}`
+        + `<button class="go" data-hand="${esc(i.id)}" data-title="${esc(i.title)}">交給目前的 agent</button></div>`
+        + `</div>`;
+    }).join('');
+  }
+  box.innerHTML = html || '<div class="msg">目前沒有未結案的工單。</div>';
+}
+
+function paintTodoBadge(items) {
+  const n = items.filter(i => i.needs維護者Action).length;
+  const el = $('#todoBadge');
+  el.textContent = n; el.hidden = n === 0;
+}
+
+// 面板上的快速動作：直接對工單觸發事件（寫入走使用者自己的 SSO 身分，不是 agent）
+async function todoTrigger(id, ev, btn) {
+  const meta = EV[ev] || { t: ev };
+  if (meta.warn && !confirm(`確定要「${meta.t}」這張工單嗎？`)) return;
+  const box = $('#todoPanel');
+  box.querySelectorAll('.acts button').forEach(b => b.disabled = true);
+  btn.textContent = '處理中…';
+  try {
+    const r = await fetch(todoCfg.url, {
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'agent-web' },
+      body: JSON.stringify({
+        query: 'mutation($id:ID!,$event:String!,$agentId:String!,$note:String){ triggerEvent(id:$id,event:$event,agentId:$agentId,note:$note){ id status availableEvents } }',
+        variables: { id, event: ev, agentId: todoCfg.agentId, note: '從 Walkie 待辦面板操作' },
+      }),
+    });
+    const d = await r.json();
+    if (d.errors) throw new Error(d.errors[0]?.message || '失敗');
+    // 成功就重畫：那張工單的狀態與可做的事會跟著變，本身就是回饋
+    const items = await loadTodo(true);
+    paintTodo(items); paintTodoBadge(items);
+  } catch (e) {
+    box.querySelectorAll('.acts button').forEach(x => x.disabled = false);
+    btn.textContent = meta.t;
+    const er = document.createElement('div');
+    er.className = 'err-row';
+    er.textContent = `「${meta.t}」沒做成：${e.message}`;
+    box.prepend(er);
+    setTimeout(() => er.remove(), 8000);
+  }
+}
+
+// 交給目前這個 agent：把工單帶進輸入框，讓你可以再補一句話再送
+function todoHandOff(id, title) {
+  $('#todoPanel').hidden = true;
+  const box = $('#input');
+  const txt = `請接手工單 #${id}「${title}」：先用 ticket skill 讀工單詳情與既有進度，再決定怎麼做。`;
+  box.value = box.value ? box.value.replace(/\s*$/, '') + '\n' + txt : txt;
+  box.dispatchEvent(new Event('input'));          // 讓輸入框自己長高
+  // 面板剛關掉，等這一輪畫完再搶焦點，不然在某些瀏覽器會被吃掉
+  requestAnimationFrame(() => { box.focus(); box.selectionStart = box.selectionEnd = box.value.length; });
+}
+
+$('#todoPanel').addEventListener('click', e => {
+  const t = e.target.closest('button');
+  if (!t) return;
+  e.preventDefault(); e.stopPropagation();
+  if (t.dataset.hand) return todoHandOff(t.dataset.hand, t.dataset.title);
+  if (t.dataset.ev) return todoTrigger(t.dataset.id, t.dataset.ev, t);
+});
+
+async function openTodo() {
+  const box = $('#todoPanel');
+  box.innerHTML = '<div class="msg">載入中…</div>';
+  try {
+    const items = await loadTodo(true);
+    paintTodo(items); paintTodoBadge(items);
+  } catch (e) {
+    const un = /401|403|未授權/.test(String(e.message));
+    box.innerHTML = `<div class="msg">${un ? '工單庫需要先登入。<br><a href="/portal/">前往服務入口登入 →</a>'
+      : '讀不到工單庫（' + esc(String(e.message)) + '）'}</div>`;
+  }
+}
+
+// 讀設定：沒有工單庫就把待辦鈕收起來；有的話背景抓一次當徽章（失敗就安靜）
+fetch('api/config', { credentials: 'same-origin' }).then(r => r.json()).then(c => {
+  todoCfg = c.todo && c.todo.url ? { ...c.todo, home: c.todo.url.replace(/\/api\/graphql.*$/, '/#') } : null;
+  if (!todoCfg) { $('#todoBtn').hidden = true; return; }
+  loadTodo(false).then(i => i && paintTodoBadge(i)).catch(() => {});
+}).catch(() => { $('#todoBtn').hidden = true; });
+
+$('#todoBtn').onclick = e => {
+  e.stopPropagation();
+  const box = $('#todoPanel'), open = box.hidden;
+  box.hidden = !open;
+  if (open) { $('#menu').hidden = true; $('#svcMenu').hidden = true; openTodo(); }
+};
+document.addEventListener('click', e => {
+  if (!$('#todoPanel').contains(e.target) && !$('#todoBtn').contains(e.target)) $('#todoPanel').hidden = true;
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#todoPanel').hidden) { $('#todoPanel').hidden = true; $('#todoBtn').focus(); }
+});
+
+$('#logoBtn').onclick = e => {
+  e.stopPropagation();
+  const box = $('#svcMenu'), open = box.hidden;
+  box.hidden = !open;
+  $('#logoBtn').setAttribute('aria-expanded', String(open));
+  if (open) { $('#menu').hidden = true; loadServices(); }
+};
+document.addEventListener('click', e => {
+  if (!$('#svcMenu').contains(e.target) && !$('#logoBtn').contains(e.target)) {
+    $('#svcMenu').hidden = true; $('#logoBtn').setAttribute('aria-expanded', 'false');
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !$('#svcMenu').hidden) {
+    $('#svcMenu').hidden = true; $('#logoBtn').setAttribute('aria-expanded', 'false'); $('#logoBtn').focus();
+  }
+});
+
 document.addEventListener('click', e => { if (!$('#menu').contains(e.target)) $('#menu').hidden = true; });
 async function menuAct(act) {
   const name = agents.find(a => a.id === current)?.name;
@@ -1959,8 +2406,12 @@ async function menuAct(act) {
     return;
   }
   if (act === 'logout') {
-    try { await api('api/logout', {}); } catch {}
+    let out = {};
+    try { out = await api('api/logout', {}); } catch {}
     try { google.accounts.id.disableAutoSelect(); } catch {}
+    // 走單一登入進來的：連 SSO 一起登出（不然重新整理又被自動登回來）
+    if (out.ssoLogout) { location.href = out.ssoLogout; return; }
+    ssoTried = true;   // 這次是自己按登出：不要馬上又用 SSO 登回去
     showLogin();
     return;
   }
@@ -2106,11 +2557,11 @@ const REC_ERR = {
 // 語音與打字共用同一個輸入框；錯誤也留在那裡，讓使用者能直接改字送出。
 function showHeardErr(msg) {
   V.errShown = true;
-  setComposerText(msg, true);
+  setComposerHint(msg, 'error');
 }
 function clearHeardErr() {
   V.errShown = false;
-  input.classList.remove('voice-error');
+  clearComposerHint();
 }
 // 開始收音：上一段還沒收乾淨時 start() 會丟 InvalidStateError，以前被 catch 吃掉＝按了完全沒反應
 // 等辨識器真的 end（onend 會叫醒這裡）；逾時就算了，由呼叫端再試一次
@@ -2215,7 +2666,7 @@ function pttDown(e) {
   V.ptt = true; V.pttStart = Date.now();
   V.pttText = ''; V.heardFinal = ''; V.interim = ''; V.aborted = false; V.recFailed = false;
   clearHeardErr();
-  setComposerText(navigator.onLine ? '' : tt('網路斷線中，辨識可能收不到——講完若沒出字請改用打字'));
+  if (!navigator.onLine) setComposerHint(tt('網路斷線中，辨識可能收不到——講完若沒出字請改用打字'));
   beep('listen');
   startRec();
   paintVoice();
@@ -2244,7 +2695,7 @@ function finishPtt() {
   // 文字模式按住說話＝語音輸入：字進輸入框、照一般送出（不朗讀回覆、不吃「繼續」這類語音指令）；
   // 語音模式才走 onUtterance（語音指令＋朗讀回覆）。
   if (text) { clearHeardErr(); if (V.pttVoiceMode) onUtterance(text); else { setComposerText(text); sendMsg(); } }
-  else if (V.pttHeldMs > 400 && !V.permDenied && !V.errShown) { beep('err'); setComposerText(tt('沒聽到，再按住說一次'), true); }
+  else if (V.pttHeldMs > 400 && !V.permDenied && !V.errShown) { beep('err'); showHeardErr(tt('沒聽到，再按住說一次')); }
   // 按著的時候延後的朗讀，放開後才念（onUtterance 已先把過時的回覆作廢）
   const ws = V.pttWaiters.splice(0); ws.forEach(f => f());
 }
@@ -2594,7 +3045,7 @@ function paintVoice() {
     : (V.on ? tt('語音模式開著（點一下切回文字模式）；按住說話') : tt('文字模式（點一下開語音模式）；按住說話'));
   orb.title = tip; orb.setAttribute('aria-label', tip);
   orb.setAttribute('aria-pressed', V.on ? 'true' : 'false');
-  if (V.on && !navigator.onLine && !input.value) setComposerText(tt('網路斷線，語音辨識不能用'), true);
+  if (V.on && !navigator.onLine) setComposerHint(tt('網路斷線，語音辨識不能用'), 'error');
 }
 setInterval(() => { if (V.on && status === 'working') paintVoice(); }, 1000);
 
@@ -2913,7 +3364,7 @@ window.addEventListener('offline', () => {
 });
 window.addEventListener('online', () => {
   paintNet();
-  if (V.on && V.errShown) { clearHeardErr(); setComposerText(tt('網路回來了，可以按住說話')); paintVoice(); }
+  if (V.on && V.errShown) { V.errShown = false; setComposerHint(tt('網路回來了，可以按住說話')); paintVoice(); }
   checkUpdate(true);
 });
 paintNet();

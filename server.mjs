@@ -17,6 +17,12 @@ import { fileURLToPath } from 'node:url';
 import { createKeyStore, DEFAULT_SERVICES, ROLES as KEY_ROLES } from './keys.mjs';
 import { PushStore } from './push.mjs';
 import { RemoteLink } from './remote.mjs';
+// 憑證注入是選用功能：接得上「身分權杖＋授權中心（PEP）」就啟用，沒有這個模組就只收靜態金鑰。
+// 用動態 import 是因為公開版不夾帶這支客戶端——缺檔時服務照樣要起得來。
+let metaiotIdentity = null, metaiotCreatePep = null;
+try {
+  ({ identity: metaiotIdentity, createPep: metaiotCreatePep } = await import('./metaiot-auth.mjs'));
+} catch { /* 沒有就是沒有，下面會自動退回只收靜態金鑰 */ }
 import { tmsg, terr, kp, tr, reqLang, inlineScript, trTemplates } from './i18n.mjs';
 const qkp = s => ({ question: String(s), ...kp(s) });   // 核准卡片的問句：文字＋k／p
 
@@ -31,6 +37,14 @@ const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
 const SESSION_SECRET = process.env.SESSION_SECRET || '';
 const WEB_TOKEN = process.env.WEB_TOKEN || '';
 const COOKIE = 'agentweb';
+// 單一登入（選用，12-05 維護者「以後就 SSO，讓我可以登入 1 次，可以打開每一個服務的 web 管理介面」）：
+// 同網域的 SSO 入口登入後，瀏覽器帶著 sso_session cookie；這裡把它原樣轉給 SSO_USERINFO_URL 問是誰
+// （200 {email}／401），email 還要在本站的帳號清單上，才發本站自己的 cookie。本站不持有 SSO 的密鑰。
+// 空白＝關閉（預設），Google 登入、同事帳號照舊；SSO 只是多一條路。
+const SSO_USERINFO_URL = /^https?:\/\//.test(process.env.SSO_USERINFO_URL || '') ? process.env.SSO_USERINFO_URL : '';
+const SSO_LOGOUT_URL = SSO_USERINFO_URL ? (process.env.SSO_LOGOUT_URL || new URL('logout', SSO_USERINFO_URL).href) : '';
+const SSO_COOKIE = 'sso_session';
+const SSO_SESSION_TTL = 12 * 3600;   // 走 SSO 進來的本站 cookie 只給 12 小時，到期再問一次 SSO（SSO 登出後最多 12 小時失效）
 const MAX_ITEMS = 600;          // 每個 agent 保留的歷史項目數
 const MAX_TOOL_OUTPUT = 4000;   // 工具輸出截斷長度
 const CODEX_FEATURES = ['default_mode_request_user_input'];
@@ -62,10 +76,60 @@ const now = () => Date.now();
 
 // 子程序環境：拿掉 tmux／巢狀 claude 的變數，免得別的工具的 hook 把我們誤認成它的視窗。
 // home：這個 agent 綁定帳號的家目錄（訂閱登入 ~/.claude、~/.codex 與記憶都從這裡讀）
+// ── login-env begin
+// AGENT_LOGIN_ENV=1：agent 帶上服務帳號「登入 shell」的環境（~/.profile、~/.bashrc 設的 PATH 與 export），
+// 跟在終端機（tmux）裡開 claude 一樣。12-04 維護者 要求「能力要和終端機裡開的一樣」——
+// systemd 服務沒有這些變數，Claude Code 的 Bash 又不走登入 shell，維運腳本要的 AWS_*、PERL5LIB 等就不見了。
+// 只套用在家目錄就是服務帳號自己的 agent（別人的家目錄不帶服務帳號的環境）。服務啟動後第一次用到時抓一次。
+const LOGIN_ENV_SKIP = new Set(['PWD', 'OLDPWD', 'SHLVL', '_', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'MAIL', 'TERM', 'PS1', 'PS2', 'PROMPT_COMMAND',
+  'SSH_CLIENT', 'SSH_CONNECTION', 'SSH_TTY', 'SSH_AUTH_SOCK', 'MOTD_SHOWN', 'XDG_SESSION_ID', 'XDG_SESSION_CLASS', 'XDG_SESSION_TYPE',
+  'FNM_MULTISHELL_PATH', 'INVOCATION_ID', 'JOURNAL_STREAM', 'SYSTEMD_EXEC_PID', 'MANAGERPID', 'NOTIFY_SOCKET']);
+let loginEnvCache = null;
+function loginShellEnv() {
+  if (loginEnvCache) return loginEnvCache;
+  const got = {};
+  try {
+    const sh = process.env.SHELL || '/bin/bash';
+    const r = spawnSync(sh, ['-lic', 'printf "\\n__AW_ENV__\\0"; env -0'],
+      { cwd: os.homedir(), encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'] });
+    const out = String(r.stdout || ''), mark = '__AW_ENV__\0', i = out.indexOf(mark);
+    if (i >= 0) for (const kv of out.slice(i + mark.length).split('\0')) {
+      const j = kv.indexOf('=');
+      if (j > 0 && !LOGIN_ENV_SKIP.has(kv.slice(0, j))) got[kv.slice(0, j)] = kv.slice(j + 1);
+    }
+  } catch {}
+  // fnm 每開一個 shell 建一個暫時目錄放進 PATH，會被清掉，不要帶
+  if (got.PATH) got.PATH = got.PATH.split(':').filter(d => d && !d.includes('fnm_multishells')).join(':');
+  loginEnvCache = got;
+  return got;
+}
+function mergeLoginEnv(env, home) {
+  if (!/^(1|true|yes|on)$/i.test(process.env.AGENT_LOGIN_ENV || '')) return;
+  if (home && path.resolve(home) !== path.resolve(os.homedir())) return;
+  const login = loginShellEnv();
+  for (const [k, v] of Object.entries(login)) if (k !== 'PATH' && !(k in env)) env[k] = v;
+  if (login.PATH) {
+    const parts = login.PATH.split(':');
+    for (const d of String(env.PATH || '').split(':')) if (d && !parts.includes(d)) parts.push(d);
+    env.PATH = parts.join(':');
+  }
+}
+// ── login-env end
+
 function childEnv(home) {
   const env = { ...process.env };
+  mergeLoginEnv(env, home);
   for (const k of ['TMUX', 'TMUX_PANE', 'CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'WEB_TOKEN', 'SESSION_SECRET', 'GOOGLE_CLIENT_ID', 'ALLOWED_EMAILS', 'AI_GATEWAY_API_KEY', 'JUDGE_API_KEY', 'USERS_FILE', 'AGENTS_FILE']) delete env[k];
   if (home) env.HOME = home;
+  // 12-04 維護者 回報在終端機裡好好的、從服務起就不行——systemd 服務的 PATH 沒有 ~/bin，
+  // Claude Code 的 Bash 不走登入 shell，zgosh／mcsh 這類放在 ~/bin 的維運指令就找不到。
+  // 照 Ubuntu ~/.profile 的慣例，把家目錄的 bin、.local/bin（存在才加）放到 PATH 前面。
+  const h = env.HOME;
+  if (h) {
+    const parts = String(env.PATH || '').split(':').filter(Boolean);
+    const add = [path.join(h, 'bin'), path.join(h, '.local', 'bin')].filter(d => !parts.includes(d) && fs.existsSync(d));
+    if (add.length) env.PATH = [...add, ...parts].join(':');
+  }
   return env;
 }
 
@@ -88,12 +152,23 @@ function runAsStatus(user) {
   try { return r.ok ? JSON.parse(r.out) : null; } catch { return null; }
 }
 function readOwnToken(home) { try { return fs.readFileSync(path.join(home, TOKEN_REL), 'utf8').trim(); } catch { return ''; } }
+// agent 的憑證身分（agents.json 的 metaiotSubject，例如 agent:alice）。
+// 子程序一啟動就帶著自己的身分，裡面的工具要打內部服務時直接用這張憑證簽 5 分鐘的權杖，
+// 不必再各自抱一把長期 API key。沒設 metaiotSubject（例如 remote agent）就什麼都不帶。
+function metaiotEnv(cfg) {
+  const subj = String(cfg.metaiotSubject || '').trim();
+  if (!/^agent:[A-Za-z0-9._-]+$/.test(subj)) return {};
+  return { METAIOT_SUBJECT: subj, METAIOT_AGENT: subj.slice(6) };
+}
+
 // 啟動 agent（或測試 token 用的一次性 claude）的子程序
 function agentSpawn(cfg, bin, args) {
   const stdio = ['pipe', 'pipe', 'pipe'];
   if (cfg.runAs) return spawn('sudo', ['-n', '-u', cfg.runAs, '-H', LAUNCH, 'exec', cfg.cwd, bin, ...args],
-    { cwd: '/', env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8', TERM: 'xterm-256color' }, stdio });
+    { cwd: '/', env: { PATH: '/usr/local/bin:/usr/bin:/bin', LANG: process.env.LANG || 'C.UTF-8', TERM: 'xterm-256color',
+                       ...metaiotEnv(cfg) }, stdio });
   const env = childEnv(cfg.home);
+  Object.assign(env, metaiotEnv(cfg));
   delete env.CLAUDE_CODE_OAUTH_TOKEN;
   env.TERM ||= 'xterm-256color';
   if (cfg.provider === 'claude') { const t = readOwnToken(cfg.home || ''); if (t) env.CLAUDE_CODE_OAUTH_TOKEN = t; }
@@ -1186,7 +1261,9 @@ let users = new Map();    // email → { email, home, agentIds: Set }
 const agents = new Map(); // id → Agent
 let usersSource = '';
 let usersList = [];       // 目前生效的原始設定（管理介面編輯的就是這份）
-const AGENT_KEYS = ['provider', 'bin', 'model', 'cwd', 'home', 'runAs', 'memory', 'memoryDir', 'features', 'extraArgs', 'remote'];
+// 改了這些就要重開子程序（env 與參數只在 spawn 時決定）。
+// ★metaiotSubject 也要在裡面：它變成子程序的 METAIOT_SUBJECT，不重開的話還抱著舊身分，改了不生效。
+const AGENT_KEYS = ['provider', 'bin', 'model', 'cwd', 'home', 'runAs', 'memory', 'memoryDir', 'features', 'extraArgs', 'remote', 'metaiotSubject'];
 
 function readUsersConfig() {
   const saved = readJson(USERS_SAVED, null);
@@ -1489,6 +1566,10 @@ const visibleAgents = u => [...agents.values()].filter(a => canUse(u, a.id));
 
 // ── 同時執行上限：只限制「另開 agent」，正在工作的 agent 一律即時插入 ──
 const INJECT_MAX_CHARS = Number(process.env.INJECT_MAX_CHARS || 8000);
+// 待辦面板（選用）：TODO_GRAPHQL 指向工單庫的 GraphQL 端點（同網域才帶得到登入 cookie），
+// TODO_AGENT_ID 是操作者在那套工單庫裡的代號。兩個都沒設就不顯示待辦鈕。
+const TODO_GRAPHQL = process.env.TODO_GRAPHQL || '';
+const TODO_AGENT_ID = process.env.TODO_AGENT_ID || '';
 const LIMITS = { perUser: Number(process.env.MAX_ACTIVE_PER_USER || 2), total: Number(process.env.MAX_ACTIVE_TOTAL || 8) };
 const isActive = a => a.inTurn || ['starting', 'working', 'waiting'].includes(a.status);
 function sendLimit(u, a) {
@@ -1550,6 +1631,55 @@ try { if (process.env.KEY_SERVICES) keyServices = JSON.parse(process.env.KEY_SER
 // 對話注入服務（維護者 2026-11-27「做一個對話注入 api，採用 access token 存取，可指定注入的 session」）：
 // 固定併進服務清單，發金鑰時勾這一項就能用，各主機不必改 KEY_SERVICES。
 const INJECT_SERVICE = 'agent-inject';
+
+// ── 注入改用憑證中心（Meta-IoT）──────────────────────────────────────────────
+// 每個 agent 在授權中心有自己的主體（agents.json 的 metaiotSubject），用它簽 5 分鐘的身分權杖來注入；
+// 比舊的靜態金鑰好在：逐 agent 可撤銷、稽核看得出是誰、私鑰不離開本機、撿到權杖只有 5 分鐘。
+// 本服務自己也是主體（METAIOT_SERVICE，預設 service:walkie），憑證不在就不啟用這條路（維持只收舊金鑰）。
+// INJECT_REQUIRE_CERT=1 → 停收舊金鑰；兩台主機的呼叫端都轉過去之後才打開。
+const METAIOT_SERVICE = process.env.METAIOT_SERVICE || 'service:walkie';
+const INJECT_REQUIRE_CERT = /^(1|true|yes|on)$/i.test(process.env.INJECT_REQUIRE_CERT || '');
+const INJECT_CERT_OWNER = String(process.env.INJECT_CERT_OWNER || '').trim().toLowerCase();
+let injectPep = null;
+try {
+  if (!metaiotCreatePep) {
+    log('[inject] 沒有憑證客戶端（metaiot-auth.mjs），只收靜態金鑰');
+  } else if (!INJECT_CERT_OWNER) {
+    log('[metaiot] 未設定 INJECT_CERT_OWNER，憑證注入未啟用（仍收舊金鑰）');
+  } else {
+    injectPep = metaiotCreatePep({ me: metaiotIdentity({ subject: METAIOT_SERVICE }), callers: ['agent'] });
+    log(`[metaiot] 憑證注入已啟用：${METAIOT_SERVICE}，擁有者 ${INJECT_CERT_OWNER}`);
+  }
+} catch (e) {
+  injectPep = null;
+  log(`[metaiot] 憑證注入未啟用（${METAIOT_SERVICE} 的憑證讀不到：${e.message}）；仍收舊金鑰`);
+}
+
+// 身分權杖＝header 帶 x5c 的 ES256 JWT（舊金鑰 mk_… 不是 JWT，一眼分得出來）
+function isMetaiotToken(t) {
+  if (!t || t.length > 8192) return false;
+  const dot = t.indexOf('.');
+  if (dot < 10) return false;
+  try {
+    const h = JSON.parse(Buffer.from(t.slice(0, dot), 'base64url').toString('utf8'));
+    return h.alg === 'ES256' && Array.isArray(h.x5c) && h.x5c.length > 0;
+  } catch { return false; }
+}
+
+// 把身分權杖交給授權中心判斷，回傳和 keyStore.verify 同樣形狀的結果
+async function injectPepVerify(tok, caller) {
+  let r;
+  try {
+    // 授權模型裡 service 的動作只有 read／write／manage；注入是寫入行為 → write
+    r = await injectPep.authorize(tok, 'write', { type: 'service', id: METAIOT_SERVICE.split(':').pop() });
+  } catch (e) {
+    return { ok: false, reason: `授權中心連不上：${e.message}` };
+  }
+  if (!r?.decision) return { ok: false, reason: r?.reason || 'denied' };
+  const id = r.caller?.id || String(r.subject || '').split(':').pop();
+  log(`[metaiot] inject 放行 ${r.subject}（caller=${caller}）`);
+  return { ok: true, known: true, owner: INJECT_CERT_OWNER, agentId: null, name: `憑證：${r.subject}`, subject: r.subject, certId: id };
+}
 if (!keyServices.some(s => s.name === INJECT_SERVICE))
   keyServices = [...keyServices, { name: INJECT_SERVICE, label: '對話注入：把訊息送進指定 session' }];
 const keyStore = createKeyStore({ dataDir: DATA_DIR, prefix: process.env.KEY_PREFIX || 'mk', services: keyServices, log,
@@ -2561,11 +2691,12 @@ function parseCookies(req) {
 }
 // cookie＝base64url({e: email, x: 到期秒}).HMAC；重啟不用重新登入，換 SESSION_SECRET 就全部失效
 const sign = payload => crypto.createHmac('sha256', SESSION_SECRET).update(payload).digest('base64url');
-function makeSession(email) {
-  const payload = Buffer.from(JSON.stringify({ e: email, x: Math.floor(now() / 1000) + SESSION_TTL })).toString('base64url');
+// sso＝走單一登入換來的（多記 s:1：登出時要一併登出 SSO，否則重新整理又被自動登回來）
+function makeSession(email, sso = false) {
+  const payload = Buffer.from(JSON.stringify({ e: email, x: Math.floor(now() / 1000) + (sso ? SSO_SESSION_TTL : SESSION_TTL), ...(sso ? { s: 1 } : {}) })).toString('base64url');
   return payload + '.' + sign(payload);
 }
-function sessionEmail(req) {
+function sessionData(req) {
   const c = parseCookies(req)[COOKIE];
   if (!c) return null;
   const [payload, sig] = c.split('.');
@@ -2573,9 +2704,39 @@ function sessionEmail(req) {
   try {
     const d = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
     if (!(d.x > now() / 1000) || !(users.has(d.e) || ADMIN_EMAILS.has(d.e))) return null;
-    return d.e;
+    return d;
   } catch { return null; }
 }
+function sessionEmail(req) { return sessionData(req)?.e || null; }
+
+// ── 單一登入：問 SSO 這個 sso_session 是誰 ──
+// 結果用 cookie 雜湊快取 60 秒；SSO 回 5xx／連不上不快取、當作沒登入。只信 SSO 回的 email，不信任何請求標頭。
+const ssoCache = new Map();   // sha256(sso_session) → { email, until }
+function rawCookie(req, name) {
+  for (const part of String(req.headers.cookie || '').split(';')) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return '';
+}
+async function ssoEmail(req) {
+  if (!SSO_USERINFO_URL) return '';
+  const v = rawCookie(req, SSO_COOKIE);
+  if (!v || v.length > 4096 || /[\s;,]/.test(v)) return '';
+  const k = crypto.createHash('sha256').update(v).digest('hex');
+  const t = now(), hit = ssoCache.get(k);
+  if (hit && t < hit.until) return hit.email;
+  let email = '';
+  try {
+    const r = await fetch(SSO_USERINFO_URL, { headers: { Cookie: `${SSO_COOKIE}=${v}` }, signal: AbortSignal.timeout(5000), redirect: 'manual' });
+    if (r.status === 200) email = String((await r.json().catch(() => ({}))).email || '').trim().toLowerCase();
+    else if (r.status !== 401) { log('單一登入查詢失敗', `HTTP ${r.status}`); return ''; }
+  } catch (e) { log('單一登入連不上', e.message); return ''; }
+  for (const [kk, vv] of ssoCache) if (t >= vv.until) ssoCache.delete(kk);
+  ssoCache.set(k, { email, until: t + 60000 });
+  return email;
+}
+const ssoFails = new Map();   // ip → [時間…]（帶了 sso_session 卻換不到的次數；只擋 SSO 這條路，不影響 Google 登入）
 // 「本機直連」（測試腳本、同台服務）才接受 Bearer／金鑰查驗／推播 API。兩個條件都要成立：
 //   1. 連線來自本機迴路（127.0.0.1／::1）——就算有人把 HOST 改成 0.0.0.0 直接對外，外面的連線也不算
 //   2. 沒有代理標頭（X-Real-IP／X-Forwarded-For）——反向代理在同一台時連線也是 127.0.0.1，靠這個分辨
@@ -2892,9 +3053,20 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/inject' || p === '/api/inject/sessions') {
       const h = req.headers.authorization || '';
       if (!h.startsWith('Bearer ')) return send(res, 401, { error: 'missing bearer token' });
-      const v = keyStore.verify(h.slice(7).trim(), INJECT_SERVICE, String(req.headers['x-caller'] || 'inject'));
-      if (!v.known) return send(res, 401, { error: 'unknown token' });
-      if (!v.ok) return send(res, 401, { error: v.reason });          // revoked／expired／wrong_service／owner_disabled
+      const tok = h.slice(7).trim();
+      const caller = String(req.headers['x-caller'] || 'inject');
+      // 身分權杖（Meta-IoT 授權中心簽的 ES256＋x5c JWT）優先；舊的靜態金鑰仍暫時並行，
+      // 等兩台主機的呼叫端都轉過去再用 INJECT_REQUIRE_CERT=1 停收。
+      let v = null;
+      if (injectPep && isMetaiotToken(tok)) {
+        v = await injectPepVerify(tok, caller);
+        if (!v.ok) return send(res, 401, { error: v.reason });
+      } else {
+        if (INJECT_REQUIRE_CERT) return send(res, 401, { error: 'certificate required' });
+        v = keyStore.verify(tok, INJECT_SERVICE, caller);
+        if (!v.known) return send(res, 401, { error: 'unknown token' });
+        if (!v.ok) return send(res, 401, { error: v.reason });        // revoked／expired／wrong_service／owner_disabled
+      }
       const owner = users.get(String(v.owner || '').toLowerCase());
       if (!owner) return send(res, 403, { error: 'token owner has no agents' });
       const mine = visibleAgents(owner).filter(a => !a.cfg.remote).map(a => ({ session: a.id, name: a.cfg.name, provider: a.cfg.provider || 'claude', status: a.status }));
@@ -2921,7 +3093,12 @@ const server = http.createServer(async (req, res) => {
         injected: Boolean(r.injected) });
     }
 
-    if (req.method === 'GET' && p === '/api/config') return send(res, 200, { googleClientId: GOOGLE_CLIENT_ID });
+    if (req.method === 'GET' && p === '/api/config') return send(res, 200, {
+      googleClientId: GOOGLE_CLIENT_ID, sso: Boolean(SSO_USERINFO_URL),
+      // 待辦面板（選用）：指向一個相容的工單庫 GraphQL 端點，空白＝不顯示待辦鈕。
+      // todoAgentId＝操作者在那套工單庫裡的代號（事件會記在這個名下）。
+      todo: TODO_GRAPHQL ? { url: TODO_GRAPHQL, agentId: TODO_AGENT_ID } : null,
+    });
     // 不用登入：登入頁開著也要能偵測新版；只有雜湊與 commit 代號
     if (req.method === 'GET' && p === '/api/version') return send(res, 200, appVersion(), { 'Cache-Control': 'no-store' });
 
@@ -2943,9 +3120,30 @@ const server = http.createServer(async (req, res) => {
       usage.add({ k: 'login', ok: true, ip, email, ua: String(req.headers['user-agent'] || '').slice(0, 160) });
       return send(res, 200, { ok: true, email }, { 'Set-Cookie': `${COOKIE}=${makeSession(email)}; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=${SESSION_TTL}` });
     }
+    // 單一登入換本站 cookie：瀏覽器帶 sso_session 來，SSO 說是誰、本站帳號清單也有這個人，才發本站 cookie（12 小時）
+    if (req.method === 'POST' && p === '/api/auth/sso') {
+      if (!SSO_USERINFO_URL) return send(res, 404, { error: 'not found' });
+      if (req.headers['x-agent-web'] !== '1') return send(res, 403, { error: 'missing header' });
+      if (!rawCookie(req, SSO_COOKIE)) return send(res, 401, { error: 'no sso session' });
+      const ip = clientIp(req);
+      for (const [k, v] of ssoFails) if (!v.some(t => now() - t < 600000)) ssoFails.delete(k);
+      const fails = (ssoFails.get(ip) || []).filter(t => now() - t < 600000);
+      if (fails.length >= 30) return send(res, 429, { error: 'too many attempts' });
+      const email = await ssoEmail(req);
+      if (!email || !(users.has(email) || ADMIN_EMAILS.has(email))) {
+        ssoFails.set(ip, [...fails, now()]);
+        if (email) { log('SSO 登入拒絕（不在帳號清單）', ip, email); usage.add({ k: 'login', ok: false, ip, email, via: 'sso', error: 'not allowed' }); }
+        return send(res, 401, { error: 'sso not accepted' });
+      }
+      log('login 成功（單一登入）', ip, email);
+      usage.add({ k: 'login', ok: true, ip, email, via: 'sso', ua: String(req.headers['user-agent'] || '').slice(0, 160) });
+      return send(res, 200, { ok: true, email }, { 'Set-Cookie': `${COOKIE}=${makeSession(email, true)}; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=${SSO_SESSION_TTL}` });
+    }
     if (req.method === 'POST' && p === '/api/logout') {
       if (req.headers['x-agent-web'] !== '1') return send(res, 403, { error: 'missing header' });
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=0` });
+      // 走單一登入進來的：前端接著導去 SSO 登出（只清本站 cookie 的話，重新整理會被 SSO 自動登回來）
+      const viaSso = Boolean(SSO_LOGOUT_URL && sessionData(req)?.s);
+      return send(res, 200, { ok: true, ...(viaSso ? { ssoLogout: SSO_LOGOUT_URL } : {}) }, { 'Set-Cookie': `${COOKIE}=; HttpOnly; Secure; SameSite=Strict; Path=${cookiePath(req)}; Max-Age=0` });
     }
 
     if (!p.startsWith('/api/')) return send(res, 404, 'not found');

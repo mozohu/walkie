@@ -289,11 +289,20 @@ const ask = (msg, { yes = tt('確定'), title = '', danger = false } = {}) => we
 try { const t = localStorage.getItem('aw-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
 const STATUS = { stopped: tt('待命'), starting: tt('啟動中'), idle: tt('閒置'), working: tt('工作中'), waiting: tt('等回答'), error: tt('錯誤') };
 
+// 單一登入（伺服器有設 SSO_USERINFO_URL 才有這條路）：同網域的 SSO 已登入就直接換本站 cookie，不顯示 Google 登入。
+// 每次載入頁面只試一次，換不到（沒開、沒登入 SSO、不在帳號清單）就照舊顯示 Google 登入。
+let ssoTried = false;
+async function trySso() {
+  if (ssoTried) return false;
+  ssoTried = true;
+  try { return (await fetch('api/auth/sso', { method: 'POST', credentials: 'same-origin', headers: { 'X-Agent-Web': '1' } })).ok; }
+  catch { return false; }
+}
 async function api(path, body) {
   const r = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin',
     headers: body ? { 'Content-Type': 'application/json', 'X-Agent-Web': '1' } : {}, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { gate(tt('請先登入'), true); throw new Error('unauthorized'); }
+  if (r.status === 401) { if (await trySso()) return api(path, body); gate(tt('請先登入'), true); throw new Error('unauthorized'); }
   if (r.status === 403 && path.startsWith('api/admin/')) { gate(tt('這個帳號沒有管理權限'), false); throw new Error('forbidden'); }
   if (!r.ok) { const e = new Error(j.k ? tt(j.k, j.p) : j.error ? tt(j.error) : (j.errors || []).map(x => tt(x)).join('；') || r.statusText); e.data = j; e.status = r.status; throw e; }
   return j;
