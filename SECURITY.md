@@ -18,7 +18,13 @@ Walkie 把「在主機上執行 AI agent」交給一個網頁。**能登入的�
 - 金鑰中心只存金鑰的 sha256；明文只在發行時顯示一次。擁有者被移出帳號清單，他的金鑰立即失效。
 - 不用登入就能用的只有：頁面本身、圖示、manifest、service worker、`/api/version`（版本雜湊）、`/api/config`（Google 用戶端 ID，
   前端本來就要知道）、`POST /share`（分享失敗時的說明頁）、`/healthz`（經代理只回 `{"ok":true}`）。
-  `/api/inject` 要金鑰中心發的金鑰。`/api/notify`、`/keys/*`、帶 Bearer 的請求只收本機直連。
+  `/api/inject` 要金鑰中心發的金鑰，或授權中心的身分權杖（`INJECT_REQUIRE_CERT=1` 只收後者）。`/api/notify`、`/keys/*`、帶 Bearer 的請求只收本機直連。
+- **OAuth 連線（`OAUTH_REDIRECTS`，預設關閉）**：開了之後 `/oauth/register`、`/oauth/token`、`/oauth/revoke`、兩份 `/.well-known/` 文件不用登入。
+  任何人都能註冊 App，擋冒名的是回呼網址清單（整串比對）、PKCE 和同意頁；所以清單只放你信任的 App，
+  而且**不是自己剛按的連線不要同意**。同意後對方只能對勾選的 agent 送訊息；回覆要另外勾選才讀得到，而且只限它自己送的那則。
+  勾了就等於把回覆內容交給對方公司。agent 記得同一個對話裡的其他事，提醒它不要寫出來只是指示、不是硬性隔離，介意的話給外部 App 一個專用的 agent。`data/oauth.json` 只存權杖的 sha256。
+  外部 App 可能被它讀到的內容誤導而代送指令，全開權限的 agent 要不要勾請自己衡量。
+  筆電上的 agent 只有唯讀連接器（`readOnly`）能開放，由筆電端限制工具與目錄，主機端改不了；`addDirs` 裡的內容等於可以傳給對方公司，只放你願意給的。`/api/inject` 一律不收筆電上的 agent。
 - 登入失敗同一個 IP 10 分鐘內 10 次就暫時擋下（429）。
 - **服務帳號碰同事家目錄時不跟 symlink**（12-03 審查後加）：上傳檔、附件下載、讀他的 `CLAUDE.md`／`MEMORY.md` 都用 `O_NOFOLLOW` 開檔，
   再用 `/proc/self/fd` 驗實際路徑在他家目錄底下、不在服務帳號的家目錄或 `data/`。root 跑的 `agent-web-groups`、`run-as-setup.sh`

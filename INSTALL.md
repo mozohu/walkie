@@ -231,10 +231,13 @@ sudo AGENT_WEB_USER=walkie sh deploy/run-as-setup.sh alice bob
    | `permissionMode` | `auto`（預設）、`default`、`acceptEdits`、`plan`；不接受 `bypassPermissions`——要同意的動作變成網頁上的核准卡片 |
    | `model`、`addDirs` | 選填：模型、額外允許存取的目錄（陣列） |
    | `uploads` | 網頁傳來的附檔放哪（相對家目錄，預設 `agent-web-uploads`） |
+   | `readOnly` | 選填：`true`＝唯讀，claude 只有讀檔與搜尋，範圍限 `cwd`、`addDirs`，讀不到 `.env`、金鑰、`.git`。要開給外部 App（OAuth）的話一定要設 |
+   | `appendSystemPrompt`、`denyRead` | 選填：附加說明；唯讀時另外不准讀的路徑（陣列，權限規則寫法，如 `//home/me/x/**`） |
    | `idleStopMin` | 斷線且閒置多久收掉 claude（分鐘，預設 60；對話會保留） |
 
    設定檔位置可以用環境變數 `AWC_CONFIG` 換；主機端的 socket 固定在服務帳號的 `~/.config/agent-web/remote/`
    （主機的 `secrets.env` 不要改 `AGENT_WEB_REMOTE_DIR`，否則通道對不上）。
+   要同時跑第二個（例如一個平常用、一個唯讀）：複製那兩個 service，用 `AWC_CONFIG` 指另一份設定、`AWC_RUN` 指另一個 socket 目錄，`remoteName` 取不同名字。
 3. `cp connector/*.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now agent-web-connector agent-web-tunnel@walkie-host`
    （node 不在 `/usr/local/bin`、`/usr/bin` 的話，把它的目錄加進 `agent-web-connector.service` 的 PATH）
 4. 主機上，在**管理員自己的帳號**加一個 agent（管理介面「帳號」頁）：`{ "id": "laptop", "name": "我的筆電", "provider": "claude", "remote": "laptop" }`。

@@ -2,7 +2,7 @@
 假 claude、真連接器、真 server（埠 3964、暫存目錄），不碰正式服務也不叫真 claude。
 中間夾一個可以切斷的 unix socket 轉接，模擬 ssh 反向通道斷線。
 用法：cd ~ && NODE=<node 20+> python3 -I ~/agent-web/test/remote_test.py"""
-import base64, hashlib, hmac, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import base64, hashlib, hmac, json, os, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NODE = os.environ.get('NODE', 'node'); PORT = 3964; B = f'http://127.0.0.1:{PORT}'
 T = tempfile.mkdtemp(prefix='awr-', dir='/tmp'); SECRET = 'x' * 40; TOKEN = 't' * 24
@@ -45,7 +45,9 @@ def wrapped(cmd, env, name): return subprocess.Popen(cmd, env=env, stdout=open(f
 [shutil.copy(os.path.join(SRC, f), T) for f in os.listdir(SRC) if f.endswith('.mjs')]; shutil.copytree(f'{SRC}/public', f'{T}/public')
 base = {k: v for k, v in os.environ.items() if k not in ('ALLOWED_EMAILS', 'AGENTS_FILE')}
 def connector(): return wrapped([NODE, f'{SRC}/connector/connector.mjs'], {**base, 'AWC_CONFIG': f'{T}/conf.json', 'AWC_RUN': f'{T}/run', 'CLAUDE_CONFIG_DIR': f'{T}/cc', 'HOME': f'{T}/home'}, 'conn')
+PUB, CB = 'https://walkie.example.com', 'https://app.example.com/cb'
 def server(): return wrapped([NODE, 'server.mjs'], {**base, 'PORT': str(PORT), 'HOST': '127.0.0.1', 'DATA_DIR': f'{T}/data', 'SPEAK_MODEL': 'off', 'USERS_FILE': 'users.json', 'ADMIN_EMAILS': ME,
+    'PUBLIC_URL': PUB + '/', 'OAUTH_REDIRECTS': CB,
     'GOOGLE_CLIENT_ID': 'x', 'SESSION_SECRET': SECRET, 'WEB_TOKEN': TOKEN, 'AGENT_WEB_REMOTE_DIR': f'{T}/rem', 'REMOTE_PING_MS': '2000'}, 'srv')
 class Tunnel:      # 可切斷的轉接
     def __init__(s): s.l = None; s.cs = []
@@ -196,6 +198,49 @@ try:
     req(A + 'send', {'text': '核准測試'}); until(openq); req(A + 'interrupt', {}); mark(idle() and not openq(), '停止：等著的核准變拒絕、回到閒置')
     open(f"{PROJ}/{meta()['sessionId']}.jsonl", 'w').write('{}\n')
     mark(req(A + 'restart', {})[0] == 200 and idle(), '重新啟動程序')
+    # 外部 App 經 OAuth：一般的筆電 agent 看不到；連接器設成唯讀才看得到，而且要自己勾
+    def form(path, data, hdr):
+        r = urllib.request.Request(B + path, data, hdr)
+        try:
+            with urllib.request.urlopen(r, timeout=40) as x: return json.load(x)
+        except urllib.error.HTTPError as e: return json.load(e)
+    J = {'Content-Type': 'application/json'}; V = 'v' * 43
+    cid = form('/oauth/register', json.dumps({'client_name': 'Muse', 'redirect_uris': [CB]}).encode(), J)['client_id']
+    P = {'response_type': 'code', 'client_id': cid, 'redirect_uri': CB, 'code_challenge_method': 'S256', 'code_challenge': base64.urlsafe_b64encode(hashlib.sha256(V.encode()).digest()).rstrip(b'=').decode()}
+    ask = lambda: req('/api/oauth/request?' + urllib.parse.urlencode(P))[1]['agents']
+    def approve(): return req('/api/oauth/approve', {'params': P, 'agents': ['laptop'], 'replies': True})
+    def connect():
+        code = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(approve()[1]['redirect']).query))['code']
+        return form('/oauth/token', urllib.parse.urlencode({'grant_type': 'authorization_code', 'code': code, 'client_id': cid, 'redirect_uri': CB, 'code_verifier': V}).encode(), {'Content-Type': 'application/x-www-form-urlencoded'})['access_token']
+    def tool(name, args={}):
+        r = form('/mcp', json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}}).encode(), {**J, 'Authorization': 'Bearer ' + tk})['result']
+        t = r['content'][0]['text']
+        return bool(r.get('isError')), json.loads(t) if t.startswith('{') else t
+    def readonly(v):
+        global conn
+        c = json.load(open(f'{T}/conf.json')); c['readOnly'] = v; json.dump(c, open(f'{T}/conf.json', 'w'))
+        conn.terminate(); conn.wait(10); until(lambda: not meta()['online'], 8); conn = connector(); until(lambda: meta()['online'], 25)
+    mark(ask() == [] and approve()[0] == 400, '能改檔的筆電 agent：同意頁沒有，硬送也不收', ask())
+    readonly(True); mark(ask() == [{'id': 'laptop', 'name': '筆電 Claude Code', 'remote': True}], '連接器設成唯讀後出現在同意頁，標明在筆電上', ask())
+    if os.environ.get('SHOT'):
+        from playwright.sync_api import sync_playwright
+        with sync_playwright() as pw:
+            b = pw.chromium.launch(); g = b.new_context(viewport={'width': 390, 'height': 760}, locale='zh-TW', extra_http_headers={'Cookie': cookie(ME)}).new_page()
+            g.goto(B + '/oauth/authorize?' + urllib.parse.urlencode(P)); g.wait_for_selector('#askAgents input')
+            mark('在你的筆電上執行' in g.inner_text('#askAgents') and g.locator('#askAgents input:checked').count() == 0 and g.locator('#ok').is_disabled(), '同意頁：筆電的預設不勾')
+            g.screenshot(path=os.environ['SHOT'] + '/oauth-laptop.png'); b.close()
+    tk = connect(); mark([x['id'] for x in tool('list_agents')[1]['agents']] == ['laptop'], '對方看得到筆電上的 agent')
+    e, r = tool('send_message', {'agent': 'laptop', 'text': '書寶報到'}); e2, r2 = tool('get_reply', {'agent': 'laptop', 'message_id': r['message_id']})
+    mark(not e and r2['status'] == 'done' and r2['reply'].endswith('書寶報到') and '只能請你做唯讀查詢' in r2['reply'] and '外部 App「Muse」' in r2['reply'], '送話、讀回覆；訊息註明只能唯讀查詢', (r, r2))
+    e, r = tool('send_message', {'agent': 'laptop', 'text': '核准測試'}); q = until(openq); e2, r2 = tool('get_reply', {'agent': 'laptop', 'message_id': r['message_id']})
+    mark(r2['status'] == 'waiting_for_owner', '要核准的動作等主人按，對方只知道在等', r2)
+    tool('send_message', {'agent': 'laptop', 'text': '允許'}); mark(bool(openq()), '對方說「允許」不算核准')
+    req(A + 'answer', {'qid': q['qid'], 'answers': {'approve': '允許'}}); idle(); mark('結果 deny' in texts()[-1] or any('結果 deny' in x for x in texts()[-2:]) and not any('結果 allow' in x for x in texts()[-2:]), '唯讀的連主人按允許都不放行', texts()[-2:])
+    a = argv()[-1]; mark(all(x in a for x in ('--restricted', '--strict-mcp-config', '--disable-slash-commands')) and a[a.index('--tools') + 1] == 'Read,Grep,Glob' and a[a.index('--permission-mode') + 1] == 'dontAsk' and '//**/.env*' in a[a.index('--settings') + 1], '唯讀：claude 只拿到讀檔工具、不載入本機設定', a)
+    mark(req('/api/inject/sessions', hdr={'Authorization': 'Bearer mk_x'})[0] == 401 and req(A + 'send', {'text': 'x'}, hdr={'Authorization': f'Bearer {tk}'})[0] in (401, 403), '這把權杖只能用在 /mcp')
+    conn.terminate(); conn.wait(10); until(lambda: not meta()['online'], 8); e, r = tool('send_message', {'agent': 'laptop', 'text': '在嗎'})
+    mark(e and '不在線' in str(r), '筆電不在線：對方收到錯誤，不會以為送到了', r); conn = connector(); until(lambda: meta()['online'], 25)
+    readonly(False); mark(tool('list_agents')[1] == {'agents': []} and tool('send_message', {'agent': 'laptop', 'text': 'x'})[0], '改回可寫：舊連線立即叫不到')
     mark(srv.poll() is None and conn.poll() is None, '全程 server、連接器都沒崩')
 except Exception as e:
     mark(False, f'測試中斷：{type(e).__name__} {e}'); import traceback; traceback.print_exc()

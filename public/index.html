@@ -160,6 +160,20 @@ header { display: flex; align-items: center; gap: 8px; padding: 8px 16px; paddin
 .todo .acts button.warn { color: #c0392b; border-color: color-mix(in srgb, #c0392b 35%, var(--line)); }
 .todo .acts button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
 .todo .acts button[disabled] { opacity: .5; }
+.todo .ti .tt { cursor: pointer; }
+.todo .go-link { flex: none; width: 26px; height: 26px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 7px; color: var(--muted); text-decoration: none; }
+.todo .go-link:hover { background: var(--tool-bg); color: var(--accent); }
+.todo .go-link svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.todo .detail { margin: 2px 8px 6px; padding: 8px 10px; border-radius: 8px; background: var(--tool-bg);
+  font-size: 13px; line-height: 1.65; color: var(--ink); }
+.todo .detail .desc { white-space: pre-wrap; word-break: break-word; max-height: 190px; overflow-y: auto; }
+.todo .detail h5 { margin: 8px 0 3px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.todo .detail .plog { margin: 0; padding: 0; list-style: none; }
+.todo .detail .plog li { padding: 3px 0; border-top: 1px solid var(--line); word-break: break-word; }
+.todo .detail .plog li:first-child { border-top: 0; }
+.todo .detail .plog .who { color: var(--muted); font-size: 12px; margin-right: 6px; }
 .todo .err-row { margin: 4px 8px 8px; padding: 8px 10px; border-radius: 8px; font-size: 13px;
   background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
 .todo .msg { font-size: 13px; color: var(--muted); padding: 10px 8px; line-height: 1.6; }
@@ -526,6 +540,7 @@ select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
   <div class="lang-row"><span>語言</span><select id="langSel" aria-label="語言"></select></div>
   <button data-act="tools" id="toolsBtn">執行細節<span class="mv" id="toolsVal"></span></button>
   <div class="install-box" id="installMenu"></div>
+  <button data-act="oauth" id="oauthBtn" hidden>已連線的 App</button>
   <button data-act="admin" id="adminBtn" hidden>管理介面</button>
   <hr class="sep">
   <button data-act="reload">重新整理畫面</button>
@@ -797,9 +812,10 @@ async function onGoogleCred(resp) {
 
 let tokenAvail = false, agentsAvail = false, sshAvail = false, canFull = false;
 async function boot() {
-  let viewer, email, home, admin, needsToken, needs, runAs, keyAdmin;
-  try { ({ agents, viewer, email, home, admin, needsToken, needs, runAs, keyAdmin } = await api('api/agents')); } catch { return; }
+  let viewer, email, home, admin, needsToken, needs, runAs, keyAdmin, oauth;
+  try { ({ agents, viewer, email, home, admin, needsToken, needs, runAs, keyAdmin, oauth } = await api('api/agents')); } catch { return; }
   userEmail = email || ''; userHome = home || '';
+  $('#oauthBtn').hidden = !oauth;
   $('#adminBtn').hidden = !(admin || viewer || keyAdmin); $('#adminBtn').textContent = admin ? tt('管理介面') : viewer ? tt('管理介面（唯讀）') : tt('金鑰管理');
   tokenAvail = !!(email && home && agents.some(a => a.provider === 'claude'));   // 設定對話框用它決定要不要給「訂閱登入」那一列
   $('#judgeBtn').hidden = false;         // 設定人人都能開；整台那半邊只有管理員改得動
@@ -2088,13 +2104,20 @@ async function cyclePerm() {
 // 訂閱用量（12-02 維護者）：選單打開時查目前 agent 的 5 小時／每週額度（後端 60 秒快取），點那兩行強制重查
 const USAGE_ROWS = [['u5', 'five', tt('5 小時')], ['u7', 'week', tt('本週')]];
 let usageSeq = 0;
+// 有些方案沒有 5 小時額度（12-16 Claude Ultra 只有每週＋Fable）：查到別的額度、卻沒有 5 小時，那一列就隱藏；
+// 記住哪些 agent 沒有，下次打開選單「查詢中」時也先不顯示，免得閃一下。整個查失敗時兩列照常顯示「查不到」。
+const usageNoFive = new Set();
 async function loadUsage(fresh) {
   const a = agents.find(x => x.id === current), seq = ++usageSeq;
   for (const [k] of USAGE_ROWS) $(`#${k}Row`).hidden = !a;
   if (!a) return;
+  if (usageNoFive.has(a.id)) $('#u5Row').hidden = true;
   for (const [k] of USAGE_ROWS) { $(`#${k}Val`).textContent = tt('查詢中…'); $(`#${k}Val`).className = 'mv'; }
   let d; try { d = await api(`api/agents/${encodeURIComponent(a.id)}/usage${fresh ? '?fresh=1' : ''}`); } catch (e) { d = { error: e.message }; }
   if (seq !== usageSeq) return;                    // 查的途中換了 agent 或又按了一次
+  const noFive = !d?.five && !!d?.week;
+  if (noFive) usageNoFive.add(a.id); else usageNoFive.delete(a.id);
+  $('#u5Row').hidden = noFive;
   for (const [k, f, label] of USAGE_ROWS) {
     const w = d?.[f], v = $(`#${k}Val`), bar = $(`#${k}Bar`), row = $(`#${k}Row`);
     if (!w) {
@@ -2257,10 +2280,13 @@ function paintTodo(items) {
       const sub = [ST_TEXT[i.status] || i.status, who && ('指派：' + who), ev && ('可做：' + ev)].filter(Boolean).join('　');
       const acts = (i.availableEvents || []).filter(e => EV[e] && !EV[e].skip)
         .map(e => `<button data-ev="${esc(e)}" data-id="${esc(i.id)}"${EV[e].warn ? ' class="warn"' : ''}>${esc(EV[e].t)}</button>`).join('');
-      return `<div class="ti">`
-        + `<a class="tt" href="${esc(todoCfg?.home || '#')}${esc(i.id)}" title="${esc(i.title)}" style="text-decoration:none;color:inherit">`
+      // 點標題＝就地展開摘要（不離開 Walkie）；要去工單庫請按右邊的箭頭
+      return `<div class="ti" data-item="${esc(i.id)}">`
+        + `<div class="tt" data-open="${esc(i.id)}" role="button" tabindex="0" title="${esc(i.title)}">`
         + `<span class="nm">${esc(i.title)}</span>`
-        + `<span class="st${hot ? ' hot' : ''}">${esc(ST_TEXT[i.status] || i.status)}</span></a>`
+        + `<span class="st${hot ? ' hot' : ''}">${esc(ST_TEXT[i.status] || i.status)}</span>`
+        + `<a class="go-link" href="${esc(todoCfg?.home || '#')}${esc(i.id)}" title="在工單庫開啟" aria-label="在工單庫開啟">`
+        + `<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a></div>`
         + `<div class="sub">${esc(sub)}</div>`
         + `<div class="acts">${acts}`
         + `<button class="go" data-hand="${esc(i.id)}" data-title="${esc(i.title)}">交給目前的 agent</button></div>`
@@ -2320,12 +2346,72 @@ function todoHandOff(id, title) {
 }
 
 $('#todoPanel').addEventListener('click', e => {
+  if (e.target.closest('.go-link')) return;            // 箭頭＝去工單庫，讓它照常開連結
   const t = e.target.closest('button');
-  if (!t) return;
-  e.preventDefault(); e.stopPropagation();
-  if (t.dataset.hand) return todoHandOff(t.dataset.hand, t.dataset.title);
-  if (t.dataset.ev) return todoTrigger(t.dataset.id, t.dataset.ev, t);
+  if (t) {
+    e.preventDefault(); e.stopPropagation();
+    if (t.dataset.hand) return todoHandOff(t.dataset.hand, t.dataset.title);
+    if (t.dataset.ev) return todoTrigger(t.dataset.id, t.dataset.ev, t);
+    return;
+  }
+  const tt = e.target.closest('[data-open]');          // 點標題＝就地展開摘要
+  if (tt) { e.preventDefault(); e.stopPropagation(); toggleTodoDetail(tt.dataset.open, tt.closest('.ti')); }
 });
+$('#todoPanel').addEventListener('keydown', e => {
+  const tt = e.target.closest?.('[data-open]');
+  if (tt && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggleTodoDetail(tt.dataset.open, tt.closest('.ti')); }
+});
+
+// 展開摘要：點標題才查這一張的細節（description 可能上萬字、progressLog 上百筆，
+// 所以一開始的清單不抓這些，展開時才要，而且顯示前先截斷）。
+const todoDetail = new Map();   // id → { description, progressLog }
+
+async function fetchTodoDetail(id) {
+  if (todoDetail.has(id)) return todoDetail.get(id);
+  const r = await fetch(todoCfg.url, {
+    method: 'POST', credentials: 'include',
+    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'agent-web' },
+    body: JSON.stringify({
+      query: 'query($id:ID!){ backlogItem(id:$id){ id description progressLog { timestamp agent message type } } }',
+      variables: { id },
+    }),
+  });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const d = await r.json();
+  if (d.errors) throw new Error(d.errors[0]?.message || '讀不到細節');
+  todoDetail.set(id, d.data?.backlogItem || {});
+  return todoDetail.get(id);
+}
+
+function detailHtml(it) {
+  const desc = (it.description || '').trim();
+  const short = desc.length > 1200 ? desc.slice(0, 1200) + '…（在工單庫看全文）' : desc;
+  // 進度只看最後 5 筆，而且跳過系統自動產生的轉態紀錄
+  const logs = (it.progressLog || []).filter(p => p.type !== 'transition').slice(-5).reverse();
+  let h = short ? `<div class="desc">${esc(short)}</div>` : '<div class="desc" style="color:var(--muted)">（沒有描述）</div>';
+  if (logs.length) {
+    h += '<h5>最近進度</h5><ul class="plog">' + logs.map(l => {
+      const t = l.timestamp ? new Date(l.timestamp).toLocaleString('zh-TW', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }) : '';
+      const m = (l.message || '').length > 260 ? l.message.slice(0, 260) + '…' : (l.message || '');
+      return `<li><span class="who">${esc(t)}　${esc(l.agent || '')}</span>${esc(m)}</li>`;
+    }).join('') + '</ul>';
+  }
+  return h;
+}
+
+async function toggleTodoDetail(id, row) {
+  const open = row.querySelector('.detail');
+  if (open) { open.remove(); return; }                 // 再點一次收合
+  const box = document.createElement('div');
+  box.className = 'detail';
+  box.textContent = '載入中…';
+  row.append(box);
+  try {
+    box.innerHTML = detailHtml(await fetchTodoDetail(id));
+  } catch (e) {
+    box.innerHTML = `<span style="color:var(--err)">讀不到細節：${esc(String(e.message))}</span>`;
+  }
+}
 
 async function openTodo() {
   const box = $('#todoPanel');
@@ -2391,6 +2477,7 @@ async function menuAct(act) {
     return;
   }
   if (act === 'admin') { location.href = 'admin'; return; }
+  if (act === 'oauth') { location.href = 'oauth/apps'; return; }
   if (act === 'reload') { reloadApp(); return; }   // 安裝成 App 後沒有瀏覽器的重新整理鈕，從這裡做
   if (act === 'token') { openToken(); return; }
   if (act === 'judge') { openJudge(); return; }

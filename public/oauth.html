@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>{{APP_NAME}}</title>
+<link rel="icon" href="../icons/icon-192.png?v={{ICON_V}}" type="image/png">
+{{I18N}}
+<script src="../i18n.js?v={{APP_VERSION}}"></script>
+<!-- 兩個畫面共用：oauth/authorize＝外部 App 請求連線的同意頁；oauth/apps＝已連線的 App（可中斷）。
+     從別的網站跳過來的導覽不會帶 SameSite=Strict 的登入 cookie，所以頁面本身不看登入，
+     資料一律由頁面自己再用同站 fetch 去拿（這時 cookie 就會帶）。 -->
+<style>
+:root { --bg: #f6f5f2; --panel: #fff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1db; --soft: #f2f1ed; --accent: #1d4ed8; --accent-ink: #fff; --err: #b91c1c; --warn: #92400e; --warn-bg: #fef3c7; color-scheme: light; }
+:root[data-theme="dark"] { --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9993; --line: #33322f; --soft: #262624; --accent: #3b82f6; --accent-ink: #fff; --err: #f87171; --warn: #fde68a; --warn-bg: #3b2f12; color-scheme: dark; }
+* { box-sizing: border-box; } [hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif; }
+main { max-width: 440px; margin: 0 auto; padding: max(28px, 8vh) 16px 32px; }
+.logo { display: block; width: 48px; height: 48px; margin-bottom: 14px; object-fit: contain; }
+h1 { font-size: 21px; line-height: 1.35; margin: 0 0 4px; overflow-wrap: anywhere; } h2 { font-size: 14px; color: var(--muted); margin: 20px 0 8px; font-weight: 600; }
+.muted { color: var(--muted); font-size: 14px; overflow-wrap: anywhere; } .err { color: var(--err); min-height: 24px; margin: 12px 0 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.row { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 14px; } .row + .row { border-top: 1px solid var(--line); }
+.row input { width: 20px; height: 20px; flex: none; accent-color: var(--accent); } .row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.warn { background: var(--warn-bg); color: var(--warn); border-radius: 10px; padding: 10px 14px; margin-top: 16px; font-size: 15px; }
+.acts { display: flex; gap: 10px; margin-top: 16px; }
+button { font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; min-height: 48px; padding: 0 16px; }
+.acts button { flex: 1; font-weight: 600; } button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); } button.danger { color: var(--err); min-height: 40px; flex: none; }
+button:disabled { opacity: .5; cursor: default; } a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="../icons/logo.png?v={{ICON_V}}" alt="">
+  <div id="login" hidden><h1>請用 Google 帳號登入</h1><p class="muted" id="loginFor"></p><div id="gBtn" style="min-height:44px;margin-top:16px"></div></div>
+  <div id="ask" hidden>
+    <h1 id="askTitle"></h1><div class="muted" id="askWho"></div>
+    <h2>可以叫醒</h2><div class="card" id="askAgents"></div>
+    <h2>權限</h2><div class="card"><div class="row"><span>✓</span><span class="grow">送訊息給勾選的 agent</span></div><label class="row"><input type="checkbox" id="replies"><span class="grow">讀取這些訊息的回覆<span class="muted" style="display:block">回覆內容會傳給對方</span></span></label><div class="row"><span>✕</span><span class="grow">看不到其他對話</span></div></div>
+    <div class="warn">不是你剛剛自己按的連線，請按「拒絕」</div>
+    <div class="acts"><button id="no" type="button">拒絕</button><button id="ok" class="primary" type="button">同意</button></div>
+  </div>
+  <div id="apps" hidden><h1>已連線的 App</h1><div class="muted" id="appsWho"></div><div class="card" id="appList" style="margin-top:16px"></div><p><a href="../">← 回對話</a></p></div>
+  <p class="err" id="err" role="alert"></p>
+</main>
+<script>
+const $ = s => document.querySelector(s), params = Object.fromEntries(new URLSearchParams(location.search));
+const ASK = location.pathname.endsWith('/authorize');
+const theme = (() => { try { return localStorage.getItem('aw-theme'); } catch {} })() || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+document.documentElement.dataset.theme = theme;
+const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
+const show = id => { for (const k of ['login', 'ask', 'apps']) $('#' + k).hidden = k !== id; };
+const fail = m => { $('#err').textContent = m; };
+async function api(p, body) {
+  const r = await fetch('../api/' + p, { method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
+    headers: body ? { 'Content-Type': 'application/json', 'X-Agent-Web': '1' } : {}, body: body && JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.k ? tt(j.k, j.p) : tt(j.error || 'HTTP ' + r.status)), { status: r.status });
+  return j;
+}
+let ssoTried = false;
+async function start() {
+  fail('');
+  try { await (ASK ? ask() : apps()); }
+  catch (e) {
+    if (e.status !== 401) { show(null); return fail(e.message); }
+    if (!ssoTried) { ssoTried = true; if (await api('auth/sso', {}).then(() => true, () => false)) return start(); }
+    login();
+  }
+}
+async function login() {
+  show('login');
+  try {
+    const { googleClientId } = await api('config');
+    if (!window.google?.accounts) await new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => no(new Error(tt('載入 Google 登入失敗'))); document.head.append(s); });
+    google.accounts.id.initialize({ client_id: googleClientId, callback: async c => { try { await api('auth/google', { id_token: c.credential }); start(); } catch (e) { fail(e.message); } } });
+    $('#gBtn').textContent = '';
+    google.accounts.id.renderButton($('#gBtn'), { theme: theme === 'dark' ? 'filled_black' : 'outline', size: 'large', shape: 'pill', text: 'signin_with' });
+  } catch (e) { fail(e.message); }
+}
+async function ask() {
+  const q = await api('oauth/request?' + new URLSearchParams(params));
+  $('#askTitle').textContent = tt('{0} 要連線', [q.app]);
+  $('#askWho').textContent = `${q.host} → ${q.email}`;
+  $('#askAgents').replaceChildren(...q.agents.map(a => { const l = el('label', 'row'), i = el('input'); i.type = 'checkbox'; i.value = a.id; i.checked = !a.remote; i.onchange = paint;
+    const n = el('span', 'grow', a.name); if (a.remote) { const m = el('span', 'muted', tt('在你的筆電上執行')); m.style.display = 'block'; n.append(m); }   // 碰得到筆電，要自己勾
+    l.append(i, n); return l; }));
+  const picked = () => [...document.querySelectorAll('#askAgents input:checked')].map(i => i.value);
+  function paint() { $('#ok').disabled = !picked().length; }
+  const go = (path, extra) => async () => {
+    $('#ok').disabled = $('#no').disabled = true; fail('');
+    try { location.replace((await api('oauth/' + path, { params, ...extra?.() })).redirect); }
+    catch (e) { $('#no').disabled = false; paint(); fail(e.message); }
+  };
+  $('#ok').onclick = go('approve', () => ({ agents: picked(), replies: $('#replies').checked })); $('#no').onclick = go('deny');
+  paint(); show('ask');
+}
+function paintApps(d) {
+  $('#appsWho').textContent = d.email;
+  const when = t => new Date(t).toLocaleString(I18N.lang, { dateStyle: 'medium', timeStyle: 'short' });
+  $('#appList').replaceChildren(...(d.grants.length ? d.grants.map(g => {
+    const r = el('div', 'row'), m = el('div', 'grow'), b = el('button', 'danger', tt('中斷連線')); b.type = 'button';
+    m.append(el('b', '', g.app), el('div', 'muted', g.agents.join('、')), el('div', 'muted', tt(g.replies ? '可以讀回覆' : '不能讀回覆')), el('div', 'muted', tt('最後使用 {0}', [when(g.last)])));
+    b.onclick = async () => { b.disabled = true; fail(''); try { paintApps(await api('oauth/revoke', { id: g.id })); } catch (e) { b.disabled = false; fail(e.message); } };
+    r.append(m, b); return r;
+  }) : [el('div', 'row muted', tt('目前沒有'))]));
+}
+async function apps() { paintApps(await api('oauth/grants')); show('apps'); }
+start();
+</script>
+</body>
+</html>

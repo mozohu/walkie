@@ -8,15 +8,23 @@ SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NODE = os.environ.get('NODE', 'node'); PORT = 3953; B = f'http://127.0.0.1:{PORT}'
 SECRET = 'u' * 40; TOKEN = 'k' * 24
 T = tempfile.mkdtemp(prefix='aw-usage-', dir=os.path.expanduser('~'))
-for h in ('home-a', 'home-b'): os.makedirs(f'{T}/{h}')
+for h in ('home-a', 'home-b', 'home-c'): os.makedirs(f'{T}/{h}')
 TZ = datetime.timezone(datetime.timedelta(hours=8))          # 測試用 DISPLAY_TZ=Asia/Taipei
 today = datetime.datetime.now(TZ)
 far = (today + datetime.timedelta(days=3)).replace(hour=20, minute=0, second=0, microsecond=0)   # 一定不是今天
 MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][far.month - 1]
 USAGE_TEXT = ('You are currently using your subscription to power your Claude Code usage\n\n'
               'Current session: 47% used · resets 7:49pm (Asia/Taipei)\n'
-              f'Current week (all models): 81% used · resets {MON} {far.day}, 8pm (Asia/Taipei)\n'
+              f'Current week (all models): 81% used · day 6 of 7 · resets {MON} {far.day}, 8pm (Asia/Taipei)\n'   # 12-16 新版多一段
               f'Current week (Fable): 0% used · resets {MON} {far.day}, 8pm (Asia/Taipei)\n')
+ULTRA_TEXT = ('You are currently using your subscription to power your Claude Code usage\n\n'      # 12-16 Claude Ultra：沒有 5 小時
+              f'Current week (all models): 55% used · day 6 of 7 · resets {MON} {far.day}, 8pm (Asia/Taipei)\n'
+              f'Current week (Fable): 2% used · resets {MON} {far.day}, 8pm (Asia/Taipei)\n')
+UL = f'{T}/ultra-claude.py'
+open(UL, 'w').write(f'''#!/usr/bin/env python3
+import json
+print(json.dumps({{"type": "result", "subtype": "success", "is_error": False, "result": {json.dumps(ULTRA_TEXT)}}}))
+''')
 CL = f'{T}/fake-claude.py'
 open(CL, 'w').write(f'''#!/usr/bin/env python3
 import json, sys, time
@@ -40,11 +48,12 @@ for line in sys.stdin:
             "secondary": {{"usedPercent": 93, "windowDurationMins": 10080, "resetsAt": {WEEK_AT}}}, "planType": "plus"}}}}}}), flush=True)
 ''')
 BAD = f'{T}/bad-claude.sh'; open(BAD, 'w').write('#!/bin/sh\necho "Invalid API key" >&2\nexit 1\n')
-for f in (CL, CX, BAD): os.chmod(f, 0o755)
+for f in (CL, CX, BAD, UL): os.chmod(f, 0o755)
 A, Bm = 'a@example.com', 'b@example.com'
 json.dump([{'email': A, 'home': f'{T}/home-a', 'agents': [
               {'id': 'ac', 'name': 'A Claude', 'provider': 'claude', 'bin': CL},
               {'id': 'ax', 'name': 'A Codex', 'provider': 'codex', 'bin': CX}]},
+           {'email': 'c@example.com', 'home': f'{T}/home-c', 'agents': [{'id': 'cu', 'name': 'C Ultra', 'provider': 'claude', 'bin': UL}]},
            {'email': Bm, 'home': f'{T}/home-b', 'agents': [{'id': 'bc', 'name': 'B Claude', 'provider': 'claude', 'bin': BAD}]}],
           open(f'{T}/users.json', 'w'))
 for f in os.listdir(SRC):
@@ -97,7 +106,11 @@ try:
     s, d4 = get('/api/agents/bc/usage', who=Bm)
     mark('Invalid' in str(d4.get('error')) and d4.get('at') != d.get('at'), '查失敗不進快取，下次會重查', (d.get('at'), d4.get('at')))
 
+    s, d = get('/api/agents/cu/usage', who='c@example.com')
+    mark(s == 200 and d.get('five') is None and d.get('week', {}).get('pct') == 55, '沒有 5 小時的方案：five 是空的、本週照讀（新格式）', d)
+
     html = urllib.request.urlopen(B + '/').read().decode()
+    mark("$('#u5Row').hidden = noFive" in html and 'usageNoFive' in html, '沒有 5 小時資料就隱藏那一列')
     mark('id="u5Row"' in html and 'id="u7Row"' in html, '選單有 5 小時、本週兩行')
     mark("loadUsage(false)" in html and "act === 'usage'" in html, '選單打開會查、點那兩行會重查')
 finally:

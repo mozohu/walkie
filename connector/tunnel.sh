@@ -7,7 +7,7 @@ set -eu
 CONF=${AWC_CONFIG:-$HOME/.config/agent-web-connector/config.json}
 N=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("remoteName","laptop"))' "$CONF" 2>/dev/null || echo laptop)
 echo "$N" | grep -qE '^[a-z0-9-]{1,32}$' || { echo "remoteName 只能是小寫英數與 -：$N" >&2; exit 1; }
-H=$1; L="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-web-connector/$H.sock"
+H=$1; L="${AWC_RUN:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/agent-web-connector}/$H.sock"
 O="-o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -o LogLevel=ERROR"
 # 伺服器端預設不會清掉上次留下的 socket 檔（StreamLocalBindUnlink no），先刪再綁
 R=$(ssh $O -- "$H" 'umask 077; d=$HOME/.config/agent-web/remote; mkdir -p "$d" && chmod 700 "$d" && rm -f "$d/'"$N"'.sock" && echo "$d/'"$N"'.sock"' | tail -1)

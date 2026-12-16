@@ -24,8 +24,15 @@ const cfg = JSON.parse(fs.readFileSync(CONF, 'utf8'));
 const BIN = cfg.bin || path.join(HOME, '.local/bin/claude');
 const CWD = fs.realpathSync(cfg.cwd || HOME);
 const MODES = ['auto', 'default', 'acceptEdits', 'plan'];      // 不接受 bypassPermissions／dontAsk
-const MODE = cfg.permissionMode || 'auto';
-if (!MODES.includes(MODE)) { console.error(`permissionMode 只能是 ${MODES.join('／')}`); process.exit(1); }
+// readOnly：給外部 App 用的唯讀 agent。claude 只拿得到讀檔工具（沒有指令、寫檔、連網、MCP、技能），讀檔鎖在 cwd 與 addDirs，
+// 不載入這台的 settings（裡面可能有放行規則），要求核准的一律直接拒絕——主機那端按允許也沒有用。
+const READ_ONLY = cfg.readOnly === true;
+if (cfg.readOnly !== undefined && typeof cfg.readOnly !== 'boolean') { console.error('readOnly 只能是 true／false'); process.exit(1); }
+const SECRET_FILES = ['.env*', '*.env', 'secrets*', '*secret*.json', 'credentials*', '*.pem', '*.key', '*.p12', '*.jks', '*.keystore', 'id_rsa*', 'id_ed25519*', '.netrc', '.npmrc', '.git-credentials'];
+const RO_ARGS = ['--restricted', '--strict-mcp-config', '--disable-slash-commands', '--tools', 'Read,Grep,Glob',
+  '--settings', JSON.stringify({ permissions: { deny: [...SECRET_FILES.map(f => `Read(//**/${f})`), 'Read(//**/.git/**)', ...(cfg.denyRead || []).map(p => `Read(${p})`)] } })];
+const MODE = READ_ONLY ? 'dontAsk' : cfg.permissionMode || 'auto';
+if (!READ_ONLY && !MODES.includes(MODE)) { console.error(`permissionMode 只能是 ${MODES.join('／')}`); process.exit(1); }
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(HOME, '.claude');
 const PROJ = path.join(CLAUDE_DIR, 'projects', CWD.replace(/[^A-Za-z0-9]/g, '-'));
 const UPLOADS = path.resolve(HOME, cfg.uploads || 'agent-web-uploads');
@@ -109,7 +116,7 @@ class Slot {
     if (this.live) this.send(rec);          // 重連後要等 attach 補完才送即時的，順序才不會亂
   }
   hello(rid) {
-    this.send({ r: 'hello', rid, host: this.host, cwd: CWD, mode: MODE, running: Boolean(this.proc), epoch: this.epoch, seq: this.seq,
+    this.send({ r: 'hello', rid, host: this.host, cwd: CWD, mode: MODE, readOnly: READ_ONLY, running: Boolean(this.proc), epoch: this.epoch, seq: this.seq,
       sessionId: this.sessionId, busy: this.busy, pending: [...this.pending.values()] });
   }
 
@@ -123,6 +130,8 @@ class Slot {
     this.reset();
     const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--include-partial-messages', '--verbose',
       '--permission-mode', MODE, '--thinking-display', 'summarized', '--permission-prompt-tool', 'stdio'];
+    if (READ_ONLY) args.push(...RO_ARGS);
+    if (cfg.appendSystemPrompt) args.push('--append-system-prompt', String(cfg.appendSystemPrompt));
     if (cfg.model) args.push('--model', cfg.model);
     for (const d of cfg.addDirs || []) args.push('--add-dir', d);
     args.push(resume ? '--resume' : '--session-id', sessionId);
@@ -168,9 +177,9 @@ class Slot {
     const input = ev.request.input || {};      // ★一律用 claude 原本的 input，遠端只能同意或拒絕
     const updatedInput = ev.request.tool_name === 'AskUserQuestion' && answers && typeof answers === 'object'
       ? { ...input, answers: Object.fromEntries(Object.entries(answers).map(([k, v]) => [String(k), String(v)])) } : input;
-    const response = allow === true ? { behavior: 'allow', updatedInput }
+    const response = allow === true && !READ_ONLY ? { behavior: 'allow', updatedInput }
       : { behavior: 'deny', message: String(message || '使用者拒絕了這個動作。').slice(0, 4000) };
-    if (ev.request.tool_name !== 'AskUserQuestion') log(this.host, allow === true ? '核准' : '拒絕', ev.request.tool_name, JSON.stringify(input).slice(0, 300));
+    if (ev.request.tool_name !== 'AskUserQuestion') log(this.host, allow === true && !READ_ONLY ? '核准' : '拒絕', ev.request.tool_name, JSON.stringify(input).slice(0, 300));
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: id, response } });
   }
 

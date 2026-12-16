@@ -7,7 +7,7 @@
 另起測試實例（埠 3969、暫存目錄），不碰正式服務，agent 的 bin 是假程式。
 用法：cd ~ && NODE=<node 20+ 路徑> python3 -I ~/agent-web/test/inject_api_test.py
 """
-import json, os, shutil, subprocess, tempfile, time, urllib.error, urllib.request
+import json, os, shutil, subprocess, tempfile, threading, time, urllib.error, urllib.request
 SRC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NODE = os.environ.get('NODE', 'node'); PORT = 3969; B = f'http://127.0.0.1:{PORT}'
 T = tempfile.mkdtemp(prefix='aw-injapi-', dir=os.path.expanduser('~'))
@@ -20,10 +20,14 @@ open(FAKE, 'w').write(
     'printf \'{"type":"system","subtype":"init","session_id":"S-API"}\\n\'\n'
     'while IFS= read -r line; do printf \'%s\\n\' "$line" >> "' + T + '/stdin.log"; done\n')
 os.chmod(FAKE, 0o755)
+BROKEN = os.path.join(T, 'broken-claude.sh')   # 起不來的 agent
+open(BROKEN, 'w').write('#!/bin/sh\nsleep 0.6\necho "boom: cannot start" >&2\nexit 1\n')
+os.chmod(BROKEN, 0o755)
 os.makedirs(f'{T}/home-other', exist_ok=True)
 users = [{'email': ME, 'home': T, 'agents': [
             {'id': 'ia-one', 'name': '假 Claude 一號', 'provider': 'claude', 'bin': FAKE},
-            {'id': 'ia-two', 'name': '假 Claude 二號', 'provider': 'claude', 'bin': FAKE}]},
+            {'id': 'ia-two', 'name': '假 Claude 二號', 'provider': 'claude', 'bin': FAKE},
+            {'id': 'ia-broken', 'name': '起不來的', 'provider': 'claude', 'bin': BROKEN}]},
          {'email': OTHER, 'home': f'{T}/home-other', 'agents': [
             {'id': 'ia-theirs', 'name': '別人的', 'provider': 'claude', 'bin': FAKE}]}]
 json.dump(users, open(os.path.join(T, 'users.json'), 'w'), ensure_ascii=False)
@@ -86,7 +90,7 @@ mark(s == 401 and d.get('error') == 'expired', '過期的金鑰 → 401 expired'
 
 s, d = call('/api/inject/sessions', token=ok_tok, method='GET')
 ids = sorted(x['session'] for x in (d.get('sessions') or []))
-mark(s == 200 and ids == ['ia-one', 'ia-two'] and d.get('defaultSession') == 'ia-one',
+mark(s == 200 and ids == ['ia-broken', 'ia-one', 'ia-two'] and d.get('defaultSession') == 'ia-one',
      '列出自己能注入的 session（含金鑰綁定的預設）', (s, d))
 
 s, d = call('/api/inject', {'session': 'ia-two', 'text': '指定 session 的注入', 'from': 'mobao'}, token=ok_tok)
@@ -113,6 +117,18 @@ time.sleep(0.5)
 hist_two = json.load(open(f'{T}/data/ia-two.history.json', encoding='utf-8'))
 injected = next((x for x in hist_two if x.get('t') == 'user' and x.get('text') == '指定 session 的注入'), {})
 mark(injected.get('sourceAgent') == 'ia-one', '注入訊息紀錄已標示金鑰 agent（不信任 from）', injected)
+
+# 沒送達不可以回 200（維護者 2026-12-13）：開新一輪失敗、以及啟動途中插話失敗，兩條路都要回 503
+out = {}
+def broken(n): out[n] = call('/api/inject', {'session': 'ia-broken', 'text': f'送不到 {n}', 'from': 'mobao'}, token=ok_tok)
+t1 = threading.Thread(target=broken, args=(1,)); t1.start(); time.sleep(0.25)
+t2 = threading.Thread(target=broken, args=(2,)); t2.start(); t1.join(); t2.join()
+for n, what in ((1, 'agent 起不來'), (2, '啟動途中插話、agent 起不來')):
+    s, d = out[n]
+    mark(s == 503 and d.get('ok') is False and 'boom' in str(d.get('error')), f'{what} → 503 並帶原因', (s, d))
+use = [json.loads(l) for l in open(f'{T}/data/usage.jsonl', encoding='utf-8')]
+bad = [u for u in use if u.get('k') == 'inject' and u.get('agent') == 'ia-broken']
+mark(len(bad) == 2 and not any(u['ok'] for u in bad), '沒送達的用量紀錄記成失敗', bad)
 
 # 稽核：keyStore 有記、usage 有記
 audit = open(f'{T}/data/key-audit.jsonl', encoding='utf-8').read() if os.path.exists(f'{T}/data/key-audit.jsonl') else ''
