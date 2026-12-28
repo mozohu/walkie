@@ -1,0 +1,14 @@
+[Unit]
+Description=agent-web 筆電連接器
+
+[Service]
+# node 20 以上，從下面的 PATH 找（nvm／其他位置的話把那個 bin 目錄加進 PATH）
+ExecStart=/usr/bin/env node %h/agent-web/connector/connector.mjs
+RuntimeDirectory=agent-web-connector
+RuntimeDirectoryMode=0700
+Environment=PATH=%h/.local/bin:%h/.local/share/fnm/aliases/default/bin:/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

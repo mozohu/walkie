@@ -1,0 +1,25 @@
+# systemd user unit for Walkie (INSTALL.md, step 6)
+#   mkdir -p ~/.config/systemd/user
+#   cp deploy/agent-web.service.example ~/.config/systemd/user/agent-web.service
+#   systemctl --user daemon-reload && systemctl --user enable --now agent-web
+#   sudo loginctl enable-linger $USER     (keep running when nobody is logged in)
+[Unit]
+Description=Walkie (agent-web) - Claude Code / Codex web UI
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/agent-web
+# Must contain node (20.6+), claude, codex, python3 and sudo. With nvm or fnm, put the directory of `command -v node` first.
+# ~/bin and ~/.local/bin are added for agents automatically.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=%h/agent-web/secrets.env
+ExecStart=/usr/bin/env node %h/agent-web/server.mjs
+Restart=always
+RestartSec=3
+# Agents stop together with the service. With AW_HANDOFF=1 use KillMode=process, so that they survive a restart
+KillMode=control-group
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

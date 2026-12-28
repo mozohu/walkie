@@ -1,0 +1,6 @@
+secrets.env
+data/
+__pycache__/
+users.json
+agents.json
+tools/icon-sets.local.json

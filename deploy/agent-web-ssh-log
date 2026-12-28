@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+# agent-web 管理介面「SSH 連線」的資料來源（root 擁有、裝在 /usr/local/lib/agent-web/ssh-log）。
+# 由 agent-web（服務帳號）經 sudo 呼叫：sudo -n /usr/local/lib/agent-web/ssh-log <天數>
+# sudoers 只准這一支（deploy/run-as-setup.sh）。服務帳號不在 adm／systemd-journal 群組，讀不到整台主機的日誌；
+# 這支只吐出 agentweb-users 群組帳號（同事）的 SSH 登入、登出、金鑰被拒，掃描機器人與管理帳號一律不出。
+# 輸出 JSON：{"members": [...], "events": [{ts, pid, user, kind: login|logout|fail, ip, port, keyType, fp}]}，ts 是毫秒。
+import grp, json, re, subprocess, sys
+
+try:
+    days = int(sys.argv[1]) if len(sys.argv) > 1 else 30
+except ValueError:
+    days = 30
+days = max(1, min(90, days))
+
+try:
+    members = sorted(set(grp.getgrnam('agentweb-users').gr_mem))
+except KeyError:
+    members = []
+
+PATS = [
+    ('login', re.compile(r'^Accepted publickey for (?P<user>\S+) from (?P<ip>\S+) port (?P<port>\d+) ssh2: (?P<keyType>\S+) (?P<fp>SHA256:\S+)')),
+    ('fail', re.compile(r'^Failed publickey for (?P<user>\S+) from (?P<ip>\S+) port (?P<port>\d+) ssh2: (?P<keyType>\S+) (?P<fp>SHA256:\S+)')),
+    ('fail', re.compile(r'^Connection closed by authenticating user (?P<user>\S+) (?P<ip>\S+) port (?P<port>\d+) \[preauth\]')),
+    ('logout', re.compile(r'^pam_unix\(sshd:session\): session closed for user (?P<user>\S+)')),
+]
+
+events = []
+if members:
+    p = subprocess.run(['journalctl', '-u', 'ssh.service', '--since', f'-{days}days', '-o', 'json', '--no-pager',
+                        '--output-fields=MESSAGE,_PID,SYSLOG_PID,__REALTIME_TIMESTAMP'],
+                       capture_output=True, text=True, timeout=60)
+    want = set(members)
+    for line in p.stdout.splitlines():
+        try:
+            j = json.loads(line)
+        except ValueError:
+            continue
+        msg = j.get('MESSAGE')
+        if not isinstance(msg, str):
+            continue
+        for kind, rx in PATS:
+            m = rx.match(msg)
+            if not m or m.group('user') not in want:
+                continue
+            ev = {'ts': int(j.get('__REALTIME_TIMESTAMP', '0')) // 1000, 'pid': int(j.get('_PID') or j.get('SYSLOG_PID') or 0),
+                  'kind': kind, **{k: v for k, v in m.groupdict().items() if v is not None}}
+            if 'port' in ev:
+                ev['port'] = int(ev['port'])
+            events.append(ev)
+            break
+
+json.dump({'members': members, 'days': days, 'events': events}, sys.stdout, ensure_ascii=False)

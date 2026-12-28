@@ -1,0 +1,13 @@
+[Unit]
+Description=agent-web 反向通道 → %i
+Wants=agent-web-connector.service
+After=agent-web-connector.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/bin/sh %h/agent-web/connector/tunnel.sh %i
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

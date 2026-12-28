@@ -1,0 +1,76 @@
+#!/bin/sh
+# agent-web 以「使用者自己的 Linux 帳號」啟動 agent 的入口（root 擁有、裝在 /usr/local/lib/agent-web/launch）。
+# 由 agent-web（服務帳號）經 sudo 呼叫：sudo -n -u <user> -H /usr/local/lib/agent-web/launch <指令> …
+# sudoers 只准執行這一支（/etc/sudoers.d/agent-web），對象限 agentweb-users 群組。
+#   status                         印出 JSON：家目錄、Claude token／登入、Codex 登入、claude／codex 執行檔有沒有（自己的 ~/.local/bin 或共用的 /usr/local/bin）
+#   set-token                      從 stdin 讀 Claude 訂閱 token（claude setup-token 產生的），寫到 ~/.config/agent-web/claude-oauth-token（600）；空的就刪掉
+#   set-kb-key                     從 stdin 讀金鑰中心發的金鑰，寫到 ~/.config/agent-web/<KEY_FILE>（600）；空的就刪掉
+#                                  （檔名在 run-as-setup.sh 安裝時換成 AGENT_WEB_KEY_FILE，要和 agent-web 的 KEY_HOME_FILE 一致）
+#   ssh-keys-get                   印出 ~/.ssh/authorized_keys（沒有就空的）
+#   ssh-keys-set                   從 stdin 讀整份 authorized_keys 換上（先寫暫存檔再改名，600）。每一行只能是
+#                                  「金鑰類型 base64 [註解]」、空行或 # 開頭：不接受 command=、from= 這類選項
+#   reap-setup-token <秒>          清掉自己名下存活超過 <秒>（至少 10）的 claude setup-token／auth login／codex login --device-auth（含包著它的 script／timeout），印出清掉幾個。
+#                                  agent-web 啟動時與定期呼叫：授權連結中途 agent-web 重啟，留下的 setup-token 會一直等輸入不結束
+#   exec <cwd> <bin> [args…]       在 <cwd> 執行 <bin>；有 token 就放進 CLAUDE_CODE_OAUTH_TOKEN。bin 只准使用者自己 ~/.local/bin 或 /usr/local/bin、/usr/bin
+set -eu
+umask 077
+H="$HOME"; D="$H/.config/agent-web"; TOKF="$D/claude-oauth-token"
+json_bool() { if "$@"; then printf true; else printf false; fi; }
+case "${1:-}" in
+  status)
+    printf '{"user":"%s","home":"%s","claudeToken":%s,"claudeLogin":%s,"codexLogin":%s,"claudeBin":%s,"codexBin":%s}\n' \
+      "$(id -un)" "$H" "$(json_bool test -s "$TOKF")" "$(json_bool test -s "$H/.claude/.credentials.json")" \
+      "$(json_bool test -s "$H/.codex/auth.json")" "$(json_bool sh -c 'test -x "$1/.local/bin/claude" || test -x /usr/local/bin/claude' _ "$H")" "$(json_bool sh -c 'test -x "$1/.local/bin/codex" || test -x /usr/local/bin/codex' _ "$H")"
+    exit 0 ;;
+  set-token)
+    mkdir -p "$D"; chmod 700 "$D"
+    t=$(head -c 8192 | tr -d ' \t\r\n')
+    if [ -z "$t" ]; then rm -f "$TOKF"; else printf '%s' "$t" > "$TOKF.tmp"; chmod 600 "$TOKF.tmp"; mv "$TOKF.tmp" "$TOKF"; fi
+    exit 0 ;;
+  set-kb-key)
+    KF=service-key   # run-as-setup.sh 安裝時換成 AGENT_WEB_KEY_FILE
+    mkdir -p "$D"; chmod 700 "$D"
+    t=$(head -c 512 | tr -d ' \t\r\n')
+    if [ -z "$t" ]; then rm -f "$D/$KF"; else printf '%s' "$t" > "$D/$KF.tmp"; chmod 600 "$D/$KF.tmp"; mv "$D/$KF.tmp" "$D/$KF"; fi
+    exit 0 ;;
+  ssh-keys-get)
+    [ -f "$H/.ssh/authorized_keys" ] && head -c 65536 "$H/.ssh/authorized_keys"
+    exit 0 ;;
+  ssh-keys-set)
+    mkdir -p "$H/.ssh"; chmod 700 "$H/.ssh"
+    T="$H/.ssh/authorized_keys.agent-web.$$"
+    head -c 65536 > "$T"
+    if grep -Evq '^(#.*|(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^[:cntrl:]]*)?)?$' "$T"; then
+      rm -f "$T"; echo "authorized_keys 格式不對（每行只能是 金鑰類型 base64 [註解]）" >&2; exit 65
+    fi
+    chmod 600 "$T"; mv "$T" "$H/.ssh/authorized_keys"
+    exit 0 ;;
+  reap-setup-token)
+    age="${2:-}"
+    case "$age" in ''|*[!0-9]*) echo "reap-setup-token 要秒數" >&2; exit 2 ;; esac
+    [ "$age" -ge 10 ] || { echo "秒數至少 10" >&2; exit 2; }
+    pids=$(ps -u "$(id -u)" -o pid=,etimes=,args= | awk -v m="$age" '
+      $2 >= m && / (setup-token|auth login|login --device-auth)( |$)/ && !/reap-setup-token/ { n = split($3, p, "/"); b = p[n]; if (b == "claude" || b == "codex" || b == "script" || b == "timeout") print $1 }')
+    [ -n "$pids" ] || { echo 0; exit 0; }
+    kill -TERM $pids 2>/dev/null || true
+    sleep 1
+    for p in $pids; do kill -0 "$p" 2>/dev/null && kill -KILL "$p" 2>/dev/null || true; done
+    echo $pids | wc -w
+    exit 0 ;;
+  exec) shift ;;
+  *) echo "用法：launch status | set-token | set-kb-key | ssh-keys-get | ssh-keys-set | reap-setup-token <秒> | exec <cwd> <bin> [args…]" >&2; exit 2 ;;
+esac
+[ $# -ge 2 ] || { echo "exec 要 <cwd> <bin>" >&2; exit 2; }
+cwd="$1"; bin="$2"; shift 2
+case "$bin" in
+  "$H"/.local/bin/*|/usr/local/bin/*|/usr/bin/*) ;;
+  *) echo "不允許的執行檔：$bin" >&2; exit 126 ;;
+esac
+case "$cwd" in "$H"|"$H"/*) ;; *) echo "工作目錄要在家目錄底下：$cwd" >&2; exit 126 ;; esac
+cd "$cwd"
+unset CLAUDE_CODE_OAUTH_TOKEN
+if [ -s "$TOKF" ]; then CLAUDE_CODE_OAUTH_TOKEN=$(cat "$TOKF"); export CLAUDE_CODE_OAUTH_TOKEN; fi
+export PATH="$H/.local/bin:/usr/local/bin:/usr/bin:/bin" LANG="${LANG:-C.UTF-8}" TERM="${TERM:-xterm-256color}"
+# 全系統共用的執行檔（/usr/local/bin、/usr/bin，root 擁有）：使用者寫不進去，關掉 Claude Code 的自動更新，由 root 跑 run-as-setup.sh 更新
+case "$bin" in /usr/local/bin/*|/usr/bin/*) export DISABLE_AUTOUPDATER=1 ;; esac
+exec "$bin" "$@"

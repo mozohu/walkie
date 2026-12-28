@@ -1,0 +1,702 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>管理介面 · {{APP_NAME}}</title>
+<link rel="icon" href="icons/icon-192.png?v={{ICON_V}}" type="image/png">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1f1f1d" media="(prefers-color-scheme: dark)">
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1db; --soft: #f2f1ed;
+  --accent: #c2410c; --accent-ink: #fff; --ok: #15803d; --warn: #b45309; --err: #b91c1c; --bar: #c2410c;
+  color-scheme: light; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%231d1d1b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9993; --line: #33322f; --soft: #262624;
+    --accent: #f97316; --accent-ink: #1a1a18; --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --bar: #f97316;
+    color-scheme: dark; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%23ecebe7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #161614; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9993; --line: #33322f; --soft: #262624;
+  --accent: #f97316; --accent-ink: #1a1a18; --ok: #4ade80; --warn: #fbbf24; --err: #f87171; --bar: #f97316;
+    color-scheme: dark; --sel-arrow: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3e%3cpath d='M1 1l5 5 5-5' stroke='%23ecebe7' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3e%3c/svg%3e");
+}
+* { box-sizing: border-box; }
+
+[hidden] { display: none !important; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans TC", "PingFang TC", sans-serif; }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+a { color: var(--accent); }
+header { position: sticky; top: 0; z-index: 10; background: var(--panel); border-bottom: 1px solid var(--line);
+  padding: 8px 16px; padding-top: max(8px, env(safe-area-inset-top)); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+header h1 { font-size: 16px; margin: 0; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .back { text-decoration: none; font-size: 14px; white-space: nowrap; }
+nav { display: flex; gap: 6px; width: 100%; }
+nav button { border: 1px solid var(--line); background: transparent; padding: 5px 14px; border-radius: 999px; }
+nav button.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+nav .sp { flex: 1; }
+nav .icon { border: none; color: var(--muted); padding: 5px 8px; }
+main { max-width: 1100px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 18px; }
+section > h2 { font-size: 15px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.muted { color: var(--muted); } .small { font-size: 13px; } .mono { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 13px; }
+.err { color: var(--err); } .okc { color: var(--ok); } .warnc { color: var(--warn); }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tile .v { font-size: 26px; font-weight: 650; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.tile .l { font-size: 13px; color: var(--muted); }
+.hostline { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.hostline b { color: var(--ink); font-weight: 600; }
+/* 圖表：近 30 天每天訊息數（單一序列，不用圖例；標題就是名稱） */
+.chart { position: relative; overflow: hidden; }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 120px; border-bottom: 1px solid var(--line); }
+.bars .b { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; position: relative; }
+.bars .b i { display: block; width: 100%; background: var(--bar); border-radius: 4px 4px 0 0; min-height: 0; }
+.bars .b:hover i, .bars .b:focus i { opacity: .75; }
+.bars .b.zero i { background: transparent; }
+.axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--bg); font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -100%); z-index: 5; }
+details.tbl summary { cursor: pointer; font-size: 13px; color: var(--muted); margin-top: 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.agent .top { display: flex; align-items: center; gap: 8px; }
+.agent .name { font-weight: 600; flex: 1; min-width: 0; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.idle { background: var(--ok); } .dot.working, .dot.starting { background: var(--accent); } .dot.waiting { background: var(--warn); } .dot.error { background: var(--err); }
+dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 8px 0; font-size: 13px; }
+dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--line); background: var(--panel); padding: 4px 12px; border-radius: 8px; font-size: 14px; }
+.btn:hover { background: var(--soft); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+.btn.danger { color: var(--err); }
+.btn:disabled { opacity: .5; cursor: default; }
+/* 通用對話框：取代瀏覽器的 alert／confirm*/
+dialog#askDlg { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink); padding: 0; width: min(420px, calc(100vw - 32px)); }
+dialog#askDlg::backdrop { background: rgba(0,0,0,.45); }
+#askDlg form { margin: 0; padding: 18px 20px 16px; }
+#askDlg h2 { font-size: 16px; margin: 0 0 8px; }
+#askDlg .msg { margin: 0 0 16px; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 60vh; overflow-y: auto; }
+#askDlg .row { display: flex; gap: 8px; justify-content: flex-end; }
+#askDlg .btn.danger { border-color: var(--err); background: var(--err); color: #fff; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 13px; white-space: nowrap; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.badge { display: inline-block; font-size: 12px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+.badge.ok { color: var(--ok); border-color: currentColor; } .badge.bad { color: var(--err); border-color: currentColor; } .badge.acc { color: var(--accent); border-color: currentColor; }
+/* 帳號編輯 */
+.ucard { display: flex; flex-direction: column; gap: 10px; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+label.f { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); flex: 1; min-width: 140px; }
+label.f input { font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; width: 100%; }
+label.f select { font-size: 14px; width: 100%; padding: 6px 30px 6px 8px; }   /* 背景與箭頭走統一的 select 樣式，不要用 background 簡寫蓋掉 */
+.arow { border: 1px dashed var(--line); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.checks { display: flex; gap: 6px; flex-wrap: wrap; }
+.ro .rw-only { display: none !important; }
+.keybox { border: 2px solid var(--ok); border-radius: 10px; padding: 10px 12px; background: var(--soft); word-break: break-all; }
+.keybox code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 14px; }
+.svc { display: flex; gap: 10px; flex-wrap: wrap; font-size: 14px; }
+.savebar { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 16px; padding-bottom: max(10px, env(safe-area-inset-bottom));
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 -16px -16px; }
+.savebar .msg { flex: 1; min-width: 200px; font-size: 13px; }
+.savebar ul { margin: 4px 0 0; padding-left: 18px; }
+.ev { display: grid; grid-template-columns: 92px 52px 1fr; gap: 2px 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.ev .t { color: var(--muted); font-variant-numeric: tabular-nums; }
+.filters { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.chip { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+.chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#gate { max-width: 420px; margin: 18vh auto; text-align: center; padding: 16px; }
+@media (max-width: 520px) {
+  .grid { grid-template-columns: 1fr; }
+  .ev { grid-template-columns: 78px 1fr; } .ev .k { grid-column: 2; grid-row: 1; } .ev .d { grid-column: 1 / -1; }
+  .tile .v { font-size: 22px; }
+  /* 帳號表在手機上改成一列一張卡 */
+  #userTable thead, #userTable caption { display: none; }
+  #userTable tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  #userTable td { border: none; padding: 0; text-align: left; }
+  #userTable td[data-l]::before { content: attr(data-l); display: block; font-size: 12px; color: var(--muted); font-family: system-ui, sans-serif; }
+  #userTable td.wide { grid-column: 1 / -1; }
+  /* SSH 連線的三張表：手機上一列一張卡，帳號、金鑰、公鑰佔整行 */
+  #sshMembers thead, #sshSessions thead, #sshFails thead { display: none; }
+  #sshMembers tr, #sshSessions tr, #sshFails tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  #sshMembers td, #sshSessions td, #sshFails td { border: none; padding: 0; text-align: left; overflow-wrap: anywhere; }
+  #sshMembers td[data-l]::before, #sshSessions td[data-l]::before, #sshFails td[data-l]::before { content: attr(data-l); display: block; font-size: 12px; color: var(--muted); font-family: system-ui, sans-serif; }
+  #sshMembers td, #sshSessions td:nth-child(1), #sshSessions td:nth-child(3), #sshFails td:nth-child(2), #sshFails td:nth-child(4) { grid-column: 1 / -1; }
+  #sshSessions td:nth-child(2), #sshFails td:nth-child(3) { grid-column: span 3; }
+}
+/* 下拉選單一律用網站自己的樣式：
+   瀏覽器的原生外觀在 Android 與桌機長得完全不一樣，而且底色不跟著深色主題走。
+   做法：appearance:none 把原生樣式關掉、自己畫箭頭（深淺色各一張，用變數換）、
+   邊框圓角與輸入框一致。★color-scheme 一定要設，不然**展開後的選項清單**還是系統淺色（手機上最明顯）。 */
+select {
+  appearance: none; -webkit-appearance: none;
+  font: inherit; color: var(--ink);
+  background-color: var(--bg);
+  background-image: var(--sel-arrow);
+  background-repeat: no-repeat; background-position: right 10px center; background-size: 12px 8px;
+  border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 30px 8px 10px; line-height: 1.3; cursor: pointer;
+}
+select:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 50%, transparent); outline-offset: 1px; border-color: transparent; }
+select:disabled { opacity: .55; cursor: default; }
+select option { background: var(--panel); color: var(--ink); }
+select.chip { border-radius: 999px; padding: 3px 26px 3px 12px; font-size: 13px;
+  /* .chip 用 background 簡寫，會把圖、不重複、大小全部清掉，所以整組都要再指一次 */
+  background-color: transparent; background-image: var(--sel-arrow);
+  background-repeat: no-repeat; background-position: right 8px center; background-size: 10px 7px; }
+</style>
+{{I18N}}
+<script src="i18n.js?v={{APP_VERSION}}"></script>
+<script src="dropdown.js?v={{APP_VERSION}}"></script>
+</head>
+<body>
+<div id="gate" hidden></div>
+<div id="app" hidden>
+<header>
+  <h1>管理介面 · {{APP_NAME}}</h1>
+  <a class="back" href="./">← 回對話</a>
+  <nav>
+    <button data-tab="overview" class="on">概覽</button>
+    <button data-tab="users">帳號</button>
+    <button data-tab="events">紀錄</button>
+    <button data-tab="ssh">SSH 連線</button>
+    <button data-tab="keys" id="keysTab" hidden>金鑰</button>
+    <span class="sp"></span>
+    <button class="icon" id="refresh" title="重新整理" aria-label="重新整理">⟳</button>
+  </nav>
+</header>
+<main>
+  <div id="tab-overview">
+    <div class="hostline" id="host"></div>
+    <div class="tiles" id="tiles" style="margin-top:12px"></div>
+    <section style="margin-top:18px">
+      <h2>近 30 天每天送出的訊息數</h2>
+      <div class="card chart" id="chart"></div>
+    </section>
+    <section style="margin-top:18px">
+      <h2>Agents</h2>
+      <div class="grid" id="agentCards"></div>
+    </section>
+    <section style="margin-top:18px">
+      <h2>帳號使用情況</h2>
+      <div class="card scroll"><table id="userTable"></table></div>
+      <p class="muted small">花費是 Claude 回報的 API 等值估算（訂閱制實際不另計費），Codex 只有 token 數。統計不含訊息內容，只記字數；本機測試腳本的流量不算。</p>
+    </section>
+  </div>
+  <div id="tab-users" hidden>
+    <p class="muted small" id="usersSource"></p>
+    <div id="userEditors" style="display:flex;flex-direction:column;gap:12px"></div>
+    <div style="margin-top:12px" class="rw-only"><button class="btn" id="addUser">＋ 新增帳號</button></div>
+    <div class="savebar rw-only">
+      <div class="msg" id="saveMsg">修改後按「存檔並套用」才會生效；正在工作的 agent 不能被拿掉或改設定。</div>
+      <button class="btn" id="revert">放棄修改</button>
+      <button class="btn primary" id="save">存檔並套用</button>
+    </div>
+  </div>
+  <div id="tab-events" hidden>
+    <div class="filters">
+      <button class="chip on" data-kind="login">登入</button>
+      <button class="chip on" data-kind="send">訊息</button>
+      <button class="chip on" data-kind="turn">回合</button>
+      <button class="chip on" data-kind="admin">管理操作</button>
+      <button class="chip on" data-kind="token">token</button>
+      <button class="chip on" data-kind="sshkey">SSH 金鑰</button>
+      <button class="chip on" data-kind="self">agent 設定</button>
+      <button class="chip on" data-kind="limit">上限</button>
+      <button class="chip" data-test="1">含測試</button>
+      <span class="muted small" style="margin-left:8px">期間</span>
+      <select id="evDays" class="chip"><option value="1">1 天</option><option value="7" selected>7 天</option><option value="30">30 天</option></select>
+    </div>
+    <div class="card" id="evList" style="margin-top:10px"></div>
+  </div>
+  <div id="tab-keys" hidden>
+    <p class="muted small">金鑰中心：本機服務（例如知識庫）與對話注入用的 API 金鑰。只存雜湊，明文只在發行時顯示一次；擁有者被移出帳號清單，他的金鑰立即失效。管理員本人與金鑰管理員能發行、撤銷；管理員本人的金鑰只有他自己能改。</p>
+    <div class="card" style="display:flex;flex-direction:column;gap:10px">
+      <b>發行新金鑰</b>
+      <div class="row">
+        <label class="f">代號（小寫英數，例：alice-kb）<input id="kAgent" class="mono" spellcheck="false" autocapitalize="off"></label>
+        <label class="f">名稱<input id="kName" placeholder="Alice 的知識庫"></label>
+        <label class="f">擁有者（帳號）<select id="kOwner"></select></label>
+      </div>
+      <div class="row">
+        <div class="f" style="flex:2">可用服務<div class="svc" id="kServices"></div></div>
+        <label class="f" style="flex:0 0 140px;min-width:140px">角色<select id="kRole"></select></label>
+        <label class="f" style="flex:0 0 170px;min-width:170px">到期日（留空＝不到期）<input id="kExpires" type="date"></label>
+      </div>
+      <label class="small"><input type="checkbox" id="kInstall" checked> 放進擁有者的家目錄（<code id="kHomeFile">~/.config/agent-web/service-key</code>，他的 agent 呼叫服務的工具時自己讀）</label>
+      <div class="row"><button class="btn primary" id="kIssue">發行</button><span class="msg small" id="kMsg"></span></div>
+      <div id="kNew" hidden class="keybox"></div>
+    </div>
+    <section style="margin-top:14px"><h2>所有金鑰</h2><div class="card scroll"><table id="keyTable"></table></div></section>
+    <section style="margin-top:14px"><h2>查驗紀錄（最近 200 筆，保留 90 天）</h2><div class="card scroll"><table id="keyAudit"></table></div></section>
+  </div>
+  <div id="tab-ssh" hidden>
+    <div class="filters">
+      <span class="muted small">期間</span>
+      <select id="sshDays" class="chip"><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option></select>
+      <span class="muted small" id="sshHostNote" style="margin-left:8px"></span>
+    </div>
+    <section style="margin-top:12px">
+      <h2>同事帳號與公鑰</h2>
+      <div class="card scroll"><table id="sshMembers"></table></div>
+    </section>
+    <section style="margin-top:18px">
+      <h2>連線紀錄</h2>
+      <div class="card scroll"><table id="sshSessions"></table></div>
+      <p class="muted small">來自 sshd 的系統日誌，只列同事帳號（agentweb-users）；掃描機器人與管理帳號不列。結束時間不明＝沒有登出紀錄、連線也已不在（例如主機重開）。</p>
+    </section>
+    <section style="margin-top:18px">
+      <h2>被拒的連線</h2>
+      <div class="card scroll"><table id="sshFails"></table></div>
+    </section>
+  </div>
+</main>
+</div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+// ── 對話框──
+let askPending = null;
+function webDialog({ msg, title = '', yes = tt('知道了'), no = null, danger = false }) {
+  const d = $('#askDlg');
+  if (askPending) askPending(false);
+  $('#askTitle').textContent = title; $('#askTitle').hidden = !title;
+  $('#askMsg').textContent = String(msg ?? '');
+  const y = $('#askYes'), n = $('#askNo');
+  y.textContent = yes; y.className = 'btn ' + (danger ? 'danger' : 'primary');
+  n.hidden = !no; if (no) n.textContent = no;
+  return new Promise(res => {
+    const done = v => { askPending = null; d.onclose = null; try { d.close(); } catch {} res(v); };
+    askPending = done;
+    y.onclick = () => done(true);
+    n.onclick = () => done(false);
+    d.onclose = () => done(false);
+    try { d.showModal(); } catch { done(true); return; }
+    y.focus();
+  });
+}
+const say = (msg, title = '') => webDialog({ msg, title });
+const ask = (msg, { yes = tt('確定'), title = '', danger = false } = {}) => webDialog({ msg, title, yes, no: tt('取消'), danger });
+try { const t = localStorage.getItem('aw-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+const STATUS = { stopped: tt('待命'), starting: tt('啟動中'), idle: tt('閒置'), working: tt('工作中'), waiting: tt('等回答'), error: tt('錯誤') };
+
+// 單一登入（伺服器有設 SSO_USERINFO_URL 才有這條路）：同網域的 SSO 已登入就直接換本站 cookie，不顯示 Google 登入。
+// 每次載入頁面只試一次，換不到（沒開、沒登入 SSO、不在帳號清單）就照舊顯示 Google 登入。
+let ssoTried = false;
+async function trySso() {
+  if (ssoTried) return false;
+  ssoTried = true;
+  try { return (await fetch('api/auth/sso', { method: 'POST', credentials: 'same-origin', headers: { 'X-Agent-Web': '1' } })).ok; }
+  catch { return false; }
+}
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', credentials: 'same-origin',
+    headers: body ? { 'Content-Type': 'application/json', 'X-Agent-Web': '1' } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { if (await trySso()) return api(path, body); gate(tt('請先登入'), true); throw new Error('unauthorized'); }
+  if (r.status === 403 && path.startsWith('api/admin/')) { gate(tt('這個帳號沒有管理權限'), false); throw new Error('forbidden'); }
+  if (!r.ok) { const e = new Error(j.k ? tt(j.k, j.p) : j.error ? tt(j.error) : (j.errors || []).map(x => tt(x)).join('；') || r.statusText); e.data = j; e.status = r.status; throw e; }
+  return j;
+}
+function gate(msg, login) {
+  $('#app').hidden = true; const g = $('#gate'); g.hidden = false; g.innerHTML = '';
+  g.append(el('h2', '', msg));
+  const a = el('a', '', login ? tt('到主畫面用 Google 登入') : tt('回對話')); a.href = './'; g.append(a);
+}
+
+// ── 格式 ──
+const nf = new Intl.NumberFormat('zh-TW');
+const fmtNum = n => nf.format(Math.round(n || 0));
+const fmtTok = n => !n ? '0' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+const fmtCost = n => n ? '$' + (n >= 10 ? n.toFixed(1) : n.toFixed(2)) : '—';
+const fmtBytes = n => n == null ? '—' : n >= 1 << 30 ? (n / (1 << 30)).toFixed(1) + ' GB' : (n / (1 << 20)).toFixed(0) + ' MB';
+const fmtMs = ms => ms == null ? '—' : ms < 60000 ? (ms / 1000).toFixed(1) + tt(' 秒') : (ms / 60000).toFixed(1) + tt(' 分');
+const fmtDur = ms => { const m = Math.floor(ms / 60000), h = Math.floor(m / 60), d = Math.floor(h / 24); return d ? tt('{0} 天 {1} 小時', [d, h % 24]) : h ? tt('{0} 小時 {1} 分', [h, m % 60]) : tt('{0} 分', [m]); };
+const fmtAbs = ts => ts ? new Date(ts).toLocaleString('zh-TW', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—';
+function fmtAgo(ts) {
+  if (!ts) return '—';
+  const s = (Date.now() - ts) / 1000;
+  if (s < 60) return tt('剛剛'); if (s < 3600) return tt('{0} 分鐘前', [Math.floor(s / 60)]); if (s < 86400) return tt('{0} 小時前', [Math.floor(s / 3600)]);
+  return tt('{0} 天前', [Math.floor(s / 86400)]);
+}
+const ago = ts => { const s = el('span', '', fmtAgo(ts)); if (ts) s.title = fmtAbs(ts); return s; };
+
+// ── 分頁 ──
+let tab = 'overview';
+const TABS = ['overview', 'users', 'events', 'ssh', 'keys'];
+let READONLY = false, KEYONLY = false;
+for (const b of document.querySelectorAll('nav [data-tab]')) b.onclick = () => showTab(b.dataset.tab);
+async function showTab(t) {
+  if (KEYONLY && t !== 'keys') return;
+  if (tab === 'users' && t !== 'users' && dirty && !await ask(tt('帳號設定還沒存檔，要放棄修改嗎？'), { yes: tt('放棄修改'), danger: true })) return;
+  if (tab === 'users' && t !== 'users') dirty = false;
+  tab = t;
+  for (const b of document.querySelectorAll('nav [data-tab]')) b.classList.toggle('on', b.dataset.tab === t);
+  for (const k of TABS) $('#tab-' + k).hidden = k !== t;
+  try { history.replaceState(null, '', '#' + t); } catch {}
+  load();
+}
+window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (t !== tab && TABS.includes(t)) showTab(t); });
+$('#refresh').onclick = async () => { if (tab === 'users' && dirty && !await ask(tt('重新載入會放棄還沒存檔的修改，確定？'), { yes: tt('重新載入'), danger: true })) return; dirty = false; load(); };
+function load() { return ({ overview: loadOverview, users: loadUsers, events: loadEvents, ssh: loadSsh, keys: loadKeys })[tab]().catch(e => { if (!['unauthorized', 'forbidden'].includes(e.message)) say(e.message); }); }
+
+// ── 概覽 ──
+async function loadOverview() {
+  const d = await api('api/admin/overview');
+  const h = d.host, host = $('#host'); host.innerHTML = '';
+  const hp = (k, v) => { const s = el('span'); s.append(k + ' ', el('b', '', v)); host.append(s); };
+  hp(tt('主機'), h.name); hp(tt('服務已執行'), fmtDur(h.uptimeMs)); hp(tt('負載'), h.load.map(x => x.toFixed(2)).join(' / '));
+  hp(tt('記憶體'), `${fmtBytes(h.memTotal - h.memFree)} / ${fmtBytes(h.memTotal)}`); hp('Node', h.node); hp(tt('帳號設定'), h.usersSource);
+  if (d.limits) hp(tt('同時執行上限'), tt('每人 {0}・全機 {1}', [d.limits.perUser, d.limits.total]));   // 沒有排隊機制，以前那個欄位印出 undefined
+
+  const today = d.daily.at(-1) || {}, working = d.agents.filter(a => ['working', 'waiting', 'starting'].includes(a.status)).length;
+  const cost30 = d.agents.reduce((s, a) => s + a.cost30, 0), turns30 = d.agents.reduce((s, a) => s + a.turns30, 0), fails30 = d.agents.reduce((s, a) => s + a.fails30, 0);
+  const tiles = $('#tiles'); tiles.innerHTML = '';
+  const tile = (v, l) => { const t = el('div', 'card tile'); t.append(el('div', 'v', v), el('div', 'l', l)); tiles.append(t); };
+  tile(fmtNum(d.users.filter(u => u.active).length), tt('帳號'));
+  tile(`${d.agents.length}`, working ? tt('agents（{0} 個工作中）', [working]) : 'agents');
+  tile(fmtNum(today.sends), tt('今天送出的訊息'));
+  tile(fmtNum(turns30), fails30 ? tt('30 天回合（{0} 次失敗）', [fails30]) : tt('30 天回合'));
+  // 走訂閱不是照量計費：這是「同樣的量走 API 要多少錢」的等值金額，不是帳單。
+  tile(fmtCost(cost30), tt('30 天用量（換算 API 價，訂閱不收這筆）'));
+
+  drawChart(d.daily);
+
+  const cards = $('#agentCards'); cards.innerHTML = '';
+  for (const a of d.agents) {
+    const c = el('div', 'card agent'), top = el('div', 'top');
+    top.append(el('span', 'dot ' + a.status), el('span', 'name', a.name), el('span', 'badge', STATUS[a.status] || a.status));
+    c.append(top);
+    const kv = el('dl', 'kv');
+    const row = (k, v) => { kv.append(el('dt', '', k)); const dd = el('dd'); dd.append(v); kv.append(dd); };
+    row(tt('帳號'), a.owner || '—'); row(tt('類型'), `${a.provider} · ${a.model || tt('預設模型')}`); row(tt('工作目錄'), a.cwd);
+    row(tt('程序'), a.pid ? `PID ${a.pid} · ${fmtBytes(a.rss)}` : tt('未啟動')); row(tt('最後活動'), ago(a.lastActive));
+    row(tt('7 天'), tt('{0} 回合 · 中位耗時 {1}{2}', [fmtNum(a.turns7), fmtMs(a.medianMs7), a.cost7 ? ' · ' + fmtCost(a.cost7) : '']));
+    row(tt('30 天'), tt('{0} 回合{1} · 輸入 {2} · 輸出 {3} token{4}', [fmtNum(a.turns30), a.fails30 ? tt('（{0} 失敗）', [a.fails30]) : '', fmtTok(a.inTok30), fmtTok(a.outTok30), a.cost30 ? ' · ' + fmtCost(a.cost30) : '']));
+    if (a.detail) row(tt('狀態說明'), a.detail);
+    c.append(kv);
+    const btns = el('div', 'btns rw-only');
+    const act = (label, op, cls, msg) => { const b = el('button', 'btn ' + (cls || ''), label); b.onclick = async () => {
+      if (msg && !await ask(msg, { danger: cls === 'danger' })) return; b.disabled = true;
+      try { await api(`api/admin/agents/${a.id}/${op}`, {}); } catch (e) { say(e.message); } setTimeout(load, 600); }; btns.append(b); };
+    if (['working', 'waiting'].includes(a.status)) act(tt('中斷這一輪'), 'interrupt', '', tt('中斷「{0}」正在做的事？', [a.name]));
+    act(tt('重啟程序'), 'restart', '', tt('重啟「{0}」的程序？對話記憶會保留{1}。', [a.name, ['working', 'waiting'].includes(a.status) ? tt('，但正在做的這一輪會被砍掉') : '']));
+    if (a.pid) act(tt('停止程序'), 'stop', 'danger', tt('停止「{0}」的程序？下次有人送訊息會自動再啟動。', [a.name]));
+    c.append(btns);
+    cards.append(c);
+  }
+
+  const t = $('#userTable'); t.innerHTML = '';
+  const hr = el('tr'); for (const [h, n] of [[tt('帳號')], [tt('家目錄')], ['agents'], [tt('最後使用')], [tt('最後登入')], [tt('今天'), 1], [tt('7 天'), 1], [tt('30 天'), 1]]) hr.append(el('th', n ? 'num' : '', h));
+  const thead = el('thead'); thead.append(hr); t.append(thead);
+  const tb = el('tbody');
+  for (const u of d.users) {
+    const tr = el('tr'), c0 = el('td');
+    c0.append(el('div', '', u.email));
+    const bs = el('div', 'checks');
+    if (u.admin) bs.append(el('span', 'badge acc', tt('管理員')));
+    if (u.role === 'viewer') bs.append(el('span', 'badge acc', tt('唯讀監控')));
+    for (const g of u.groups || []) bs.append(el('span', 'badge', tt('群組 ') + g));
+    if (u.home_check?.runAs) bs.append(el('span', 'badge', tt('唯讀 · {0}', [u.home_check.runAs])));
+    if (u.home_check && (u.home_check.owned || u.home_check.sudoOk)) bs.append(el('span', 'badge ' + (u.home_check.claudeToken || u.home_check.claudeLogin ? 'ok' : 'bad'), u.home_check.claudeToken ? tt('token 已綁定') : u.home_check.claudeLogin ? tt('Claude 已登入') : tt('未綁定 token')));
+    if (!u.active) bs.append(el('span', 'badge', tt('沒有 agent')));
+    if (bs.childNodes.length) c0.append(bs);
+    const login = el('td'); if (u.lastLogin) { login.append(ago(u.lastLogin.ts)); login.append(el('div', 'muted small mono', u.lastLogin.ip)); } else login.textContent = '—';
+    const seen = el('td'); seen.append(ago(u.lastSeen));
+    const cells = [[c0, '', 1], [el('td', 'mono', u.home || '—'), tt('家目錄'), 1], [el('td', 'small', u.agents.map(id => d.agents.find(a => a.id === id)?.name || id).join('、') || '—'), 'agents', 1],
+      [seen, tt('最後使用')], [login, tt('最後登入'), 0, 1], [el('td', 'num', fmtNum(u.sends1)), tt('今天訊息')], [el('td', 'num', fmtNum(u.sends7)), tt('7 天')], [el('td', 'num', fmtNum(u.sends30)), tt('30 天')]];
+    for (const [td, label, wide, span2] of cells) { if (label) td.dataset.l = label; if (wide) td.classList.add('wide'); if (span2) td.style.gridColumn = 'span 2'; tr.append(td); }
+    tb.append(tr);
+  }
+  t.append(tb);
+  const cap = el('caption', 'muted small', tt('訊息數＝這個帳號送出的訊息')); cap.style.captionSide = 'bottom'; cap.style.textAlign = 'left'; t.append(cap);
+}
+
+function drawChart(days) {
+  const box = $('#chart'); box.innerHTML = '';
+  const max = Math.max(1, ...days.map(x => x.sends));
+  const bars = el('div', 'bars'); bars.setAttribute('role', 'img');
+  bars.setAttribute('aria-label', tt('近 30 天每天送出的訊息數，最多 {0} 則', [max]));
+  const tip = el('div', 'tip'); tip.hidden = true;
+  for (const x of days) {
+    const b = el('div', 'b' + (x.sends ? '' : ' zero')), i = el('i');
+    i.style.height = (x.sends / max * 100) + '%';
+    b.append(i); b.tabIndex = 0;
+    const text = tt('{0}　{1} 則訊息 · {2} 回合{3}{4}', [x.day.slice(5).replace('-', '/'), x.sends, x.turns, x.fails ? tt('（{0} 失敗）', [x.fails]) : '', x.cost ? ' · ' + fmtCost(x.cost) : '']);
+    const show = () => { tip.textContent = text; tip.hidden = false; const r = b.getBoundingClientRect(), br = box.getBoundingClientRect();
+      const half = tip.offsetWidth / 2 + 4;   // 提示框不能超出卡片（手機上會撐出橫向捲動）
+      tip.style.left = Math.min(Math.max(r.left - br.left + r.width / 2, half), br.width - half) + 'px'; tip.style.top = (b.offsetTop + b.offsetHeight - i.offsetHeight - 6) + 'px'; };
+    b.onmouseenter = show; b.onfocus = show; b.onmouseleave = b.onblur = () => { tip.hidden = true; };
+    b.onclick = show;
+    bars.append(b);
+  }
+  const axis = el('div', 'axis');
+  axis.append(el('span', '', days[0].day.slice(5).replace('-', '/')), el('span', '', tt('最高 {0} 則', [max])), el('span', '', tt('今天')));
+  const det = el('details', 'tbl'); det.append(el('summary', '', tt('看表格')));
+  const wrap = el('div', 'scroll'), t = el('table');
+  const hr = el('tr'); for (const [i, h] of [tt('日期'), tt('訊息'), tt('回合'), tt('失敗'), tt('估算花費')].entries()) hr.append(el('th', i === 0 ? '' : 'num', h)); t.append(hr);
+  for (const x of [...days].reverse()) { const tr = el('tr'); tr.append(el('td', '', x.day), el('td', 'num', x.sends), el('td', 'num', x.turns), el('td', 'num', x.fails), el('td', 'num', fmtCost(x.cost))); t.append(tr); }
+  wrap.append(t); det.append(wrap);
+  box.append(tip, bars, axis, det);
+}
+
+// ── 帳號編輯 ──
+let draft = [], dirty = false, meta = null;
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+async function loadUsers() {
+  meta = await api('api/admin/users');
+  draft = JSON.parse(JSON.stringify(meta.users)); dirty = false;
+  renderUsers(); setMsg(tt('修改後按「存檔並套用」才會生效；正在工作的 agent 不能被拿掉或改設定。'));
+}
+function setMsg(text, cls, list) {
+  const m = $('#saveMsg'); m.className = 'msg ' + (cls || ''); m.textContent = text;
+  if (list?.length) { const ul = el('ul'); for (const x of list) ul.append(el('li', '', x)); m.append(ul); }
+}
+const touch = () => { if (!dirty) { dirty = true; setMsg(tt('有修改還沒存檔。'), 'warnc'); } };
+function guessBin(provider) { for (const u of draft) for (const a of u.agents || []) if (a.provider === provider && a.bin) return a.bin; return ''; }
+function guessModel(provider) { for (const u of draft) for (const a of u.agents || []) if (a.provider === provider && a.model) return a.model; return ''; }
+function renderUsers() {
+  const gs = meta.groupsState;
+  $('#usersSource').textContent = tt('目前設定來源：{0}{1}。管理員：{2}（就算不在下面也能登入管理介面）。', [meta.source, meta.saved ? '' : tt('（存檔後改寫到 data/users.json，之後以它為準）'), meta.admins.join('、')]) +
+    (gs ? tt('群組同步：{0}。', [gs.ok ? tt('正常') + (gs.groups && Object.keys(gs.groups).length ? `（${Object.entries(gs.groups).map(([k, v]) => `${k}：${v.join('、') || tt('沒有以自己帳號執行的人')}`).join('；')}）` : '') : gs.ok === false ? tt('失敗：') + gs.note : gs.note]) : '') +
+    (READONLY ? tt('你是唯讀監控帳號，只能看不能改。') : '');
+  const box = $('#userEditors'); box.innerHTML = '';
+  draft.forEach((u, ui) => box.append(userEditor(u, ui)));
+  if (READONLY) for (const x of document.querySelectorAll('#tab-users input, #tab-users select')) x.disabled = true;
+}
+function field(label, value, oninput, opts = {}) {
+  const l = el('label', 'f'); l.append(label);
+  let inp;
+  if (opts.options) { inp = el('select'); for (const o of opts.options) { const [v, lab] = Array.isArray(o) ? o : [o, o]; const op = el('option', '', lab); op.value = v; inp.append(op); } inp.value = value || (Array.isArray(opts.options[0]) ? opts.options[0][0] : opts.options[0]); setTimeout(() => window.enhanceSelects?.(inp.parentNode || document), 0); }
+  else { inp = el('input'); inp.value = value || ''; if (opts.placeholder) inp.placeholder = opts.placeholder; inp.spellcheck = false; inp.autocapitalize = 'off'; }
+  if (opts.mono) inp.classList.add('mono');
+  inp.addEventListener(opts.options ? 'change' : 'input', () => { oninput(inp.value); touch(); });
+  if (opts.onblur) inp.addEventListener('blur', () => opts.onblur(inp.value));
+  l.append(inp); if (opts.style) l.style.cssText = opts.style;
+  return l;
+}
+function userEditor(u, ui) {
+  const c = el('div', 'card ucard');
+  const r1 = el('div', 'row');
+  const checks = el('div', 'checks');
+  const showChecks = ck => {
+    checks.innerHTML = '';
+    if (!ck) return;
+    const b = (ok, yes, no) => checks.append(el('span', 'badge ' + (ok ? 'ok' : 'bad'), ok ? yes : no));
+    b(ck.exists, tt('家目錄存在'), tt('家目錄不存在'));
+    if (!ck.exists) return;
+    if (ck.owned) checks.append(el('span', 'badge', tt('服務帳號（完整權限）')));
+    else if (ck.runAs) b(ck.sudoOk, tt('以 {0} 執行（唯讀帳號）', [ck.runAs]), tt('{0}：沒有 sudo 設定（root 跑 deploy/run-as-setup.sh {1}）', [ck.runAs, ck.runAs]));
+    else b(false, '', tt('家目錄主人不是一般帳號'));
+    if (ck.owned || ck.sudoOk) { b(ck.claudeToken || ck.claudeLogin, ck.claudeToken ? tt('Claude Code 訂閱token 已綁定') : tt('Claude 已登入'), tt('Claude 未綁定 token')); b(ck.codexLogin, tt('Codex 已登入'), tt('Codex 未登入')); }
+  };
+  const check = async home => { if (!home) return showChecks(null); try { showChecks(await api('api/admin/check', { home })); } catch {} };
+  r1.append(field(tt('帳號（Google email）'), u.email, v => { u.email = v.trim(); }, { placeholder: 'someone@example.com', style: 'min-width:220px' }),
+    field(tt('家目錄'), u.home, v => { u.home = v.trim(); }, { placeholder: '/home/xxx', mono: true, onblur: check }));
+  const r1b = el('div', 'row');
+  r1b.append(field(tt('角色'), u.role || 'user', v => { u.role = v === 'user' ? undefined : v; }, { options: [['user', tt('一般')], ['viewer', tt('唯讀監控（可看管理介面）')]], style: 'flex:0 0 230px;min-width:200px' }),
+    field(tt('群組（逗號分隔，小寫英數）'), (u.groups || []).join(', '), v => { const g = v.split(/[,，\s]+/).map(x => x.trim().toLowerCase()).filter(Boolean); u.groups = g.length ? g : undefined; }, { mono: true, placeholder: tt('例：ops, fm') }));
+  const del = el('button', 'btn danger rw-only', tt('刪除帳號'));
+  del.onclick = async () => { if (!await ask(tt('刪除帳號 {0}？它的 agents 也會一起停用（對話紀錄檔留著）。', [u.email || tt('（未填）')]), { yes: tt('刪除'), danger: true })) return; draft.splice(ui, 1); touch(); renderUsers(); };
+  r1.append(del);
+  c.append(r1, r1b, checks);
+  if (meta.checks[u.home]) showChecks(meta.checks[u.home]); else if (u.home) check(u.home);
+  if (u.shared?.length) c.append(el('div', 'muted small', tt('共用 agent（舊設定，跟第一個帳號共用）：{0}', [u.shared.join('、')])));
+  (u.agents ||= []).forEach((a, ai) => c.append(agentEditor(u, a, ai)));
+  const add = el('button', 'btn rw-only', tt('＋ 新增 agent'));
+  add.onclick = () => { u.agents.push({ id: '', name: '', provider: 'claude', bin: guessBin('claude'), model: guessModel('claude') }); touch(); renderUsers(); };
+  const r2 = el('div', 'row'); r2.append(add); c.append(r2);
+  return c;
+}
+function agentEditor(u, a, ai) {
+  const box = el('div', 'arow');
+  const r1 = el('div', 'row'), r2 = el('div', 'row');
+  r1.append(field(tt('id（英數，全機唯一）'), a.id, v => { a.id = v.trim(); }, { mono: true, placeholder: 'alice-claude' }),
+    field(tt('顯示名稱'), a.name, v => { a.name = v; }, { placeholder: tt('例：助理 Claude Code') }),
+    field(tt('類型'), a.provider, v => { a.provider = v; if (!a.bin) a.bin = guessBin(v); if (!a.model) a.model = guessModel(v); renderUsers(); }, { options: ['claude', 'codex'], style: 'flex:0 0 110px;min-width:110px' }));
+  r2.append(field(tt('模型'), a.model, v => { a.model = v.trim(); }, { mono: true, placeholder: tt('留空＝預設') }),
+    field(tt('執行檔'), a.bin, v => { a.bin = v.trim(); }, { mono: true, placeholder: '/home/xxx/.local/bin/claude' }),
+    field(tt('工作目錄（留空＝家目錄）'), a.cwd, v => { a.cwd = v.trim() || undefined; }, { mono: true, placeholder: tt('家目錄') }));
+  const del = el('button', 'btn danger rw-only', tt('移除'));
+  del.onclick = async () => { if (!await ask(tt('移除 agent {0}？程序會停掉，對話紀錄檔留著。', [a.name || a.id || '']), { yes: tt('移除'), danger: true })) return; u.agents.splice(ai, 1); touch(); renderUsers(); };
+  r1.append(del);
+  box.append(r1, r2);
+  return box;
+}
+$('#addUser').onclick = () => { draft.push({ email: '', home: '', agents: [] }); touch(); renderUsers(); };
+$('#revert').onclick = async () => { if (dirty && !await ask(tt('放棄所有還沒存檔的修改？'), { yes: tt('放棄修改'), danger: true })) return; loadUsers(); };
+$('#save').onclick = async () => {
+  const b = $('#save'); b.disabled = true; setMsg(tt('存檔中…'));
+  try {
+    const clean = draft.map(u => ({ ...u, agents: (u.agents || []).map(a => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== '' && v != null))) }));
+    const r = await api('api/admin/users', { users: clean });
+    meta = r; draft = JSON.parse(JSON.stringify(r.users)); dirty = false; renderUsers();
+    const ops = { add: tt('新增'), remove: tt('移除'), replace: tt('套用新設定') };
+    setMsg(r.plan.length ? tt('已存檔並套用：{0}', [r.plan.map(([op, id]) => `${ops[op]} ${id}`).join('、')]) : tt('已存檔（agent 沒有變動）。'), 'okc');
+  } catch (e) {
+    setMsg(tt('沒有存檔：'), 'err', e.data?.errors || [e.message]);
+  } finally { b.disabled = false; }
+};
+
+// ── 紀錄 ──
+const kinds = new Set([...document.querySelectorAll('.chip[data-kind].on')].map(c => c.dataset.kind));
+for (const c of document.querySelectorAll('.chip[data-kind]')) c.onclick = () => { kinds.has(c.dataset.kind) ? kinds.delete(c.dataset.kind) : kinds.add(c.dataset.kind); c.classList.toggle('on'); loadEvents(); };
+let withTest = false;
+$('.chip[data-test]').onclick = e => { withTest = !withTest; e.target.classList.toggle('on', withTest); loadEvents(); };
+$('#evDays').onchange = () => loadEvents();
+const KIND = { login: tt('登入'), send: tt('訊息'), turn: tt('回合'), admin: tt('管理'), token: 'token', sshkey: tt('SSH 金鑰'), limit: tt('上限'), self: tt('agent 設定') };
+async function loadEvents() {
+  const box = $('#evList');
+  if (!kinds.size) { box.innerHTML = ''; box.append(el('div', 'muted', tt('沒有選任何類型'))); return; }
+  const { events } = await api(`api/admin/events?days=${$('#evDays').value}&kinds=${[...kinds].join(',')}&limit=400${withTest ? '&test=1' : ''}`);
+  box.innerHTML = '';
+  if (!events.length) { box.append(el('div', 'muted', tt('這段期間沒有紀錄'))); return; }
+  for (const e of events) {
+    const row = el('div', 'ev'), d = el('div', 'd');
+    let cls = '', text = '';
+    if (e.k === 'login') { cls = e.ok ? 'okc' : 'err'; text = e.ok ? tt('{0} 登入成功', [e.email]) : tt('登入失敗：{0}', [e.error || '']); d.append(text); if (e.ip) d.append(el('span', 'muted mono', '　' + e.ip)); }
+    if (e.k === 'send') { d.append(tt('{0} → {1}：{2} 字{3}', [e.email || tt('本機測試'), e.agent, e.chars, e.voice ? tt('（語音）') : ''])); }
+    if (e.k === 'turn') {
+      cls = e.ok ? '' : e.interrupted ? 'warnc' : 'err';
+      const st = e.ok ? tt('完成') : e.interrupted ? tt('中斷') : e.crashed ? tt('程序中途結束') : tt('失敗');
+      const parts = [st]; if (e.ms) parts.push(fmtMs(e.ms));
+      if (e.tools) parts.push(tt('工具 ') + Object.entries(e.tools).map(([k, v]) => `${k}×${v}`).join('、')); if (e.inTok || e.outTok) parts.push(tt('輸入 {0}／輸出 {1} token', [fmtTok(e.inTok), fmtTok(e.outTok)])); if (e.cost) parts.push(fmtCost(e.cost));
+      d.append(`${e.agent}${e.email ? `（${e.email}）` : ''}：${parts.join(' · ')}`);
+    }
+    if (e.k === 'token') { d.append(`${e.email}：${{ set: tt('綁定 Claude Code 訂閱token'), clear: tt('清除 Claude Code 訂閱token'), test: tt('測試 token') }[e.action] || e.action}${e.action === 'test' ? (e.ok ? tt('（可以用）') : tt('（不能用）')) : ''}`); if (e.action === 'test' && !e.ok) d.className = 'd err';
+      if (e.action === 'auth-code' && !e.ok) { d.className = 'd err'; d.append(tt('：授權碼換 token 失敗（{0}）', [e.reason || tt('原因不明')])); if (e.screen) { const pre = el('pre', 'small mono', e.screen); pre.style.cssText = 'white-space:pre-wrap;margin:4px 0 0;color:var(--muted)'; d.append(pre); } }
+      if (e.action === 'auth-start') d.append(tt('：取得授權連結')); }
+    if (e.k === 'self') d.append(`${e.email}：${{ create: tt('新增'), rename: tt('改名'), delete: tt('刪除') }[e.action] || e.action} agent ${e.agent}${e.name ? `「${e.name}」` : ''}${e.from ? tt('（原「{0}」）', [e.from]) : ''}${e.provider ? `・${e.provider}` : ''}`);
+    if (e.k === 'sshkey') d.append(tt('{0}（{1}）：{2} SSH 公鑰「{3}」', [e.email, e.user, e.action === 'add' ? tt('加入') : tt('刪除'), e.comment || tt('沒有註解')]), el('span', 'muted mono', '　' + (e.fp || '')));
+    const KA = { 'key-issue': tt('發行金鑰'), 'key-revoke': tt('撤銷金鑰'), 'key-enable': tt('恢復金鑰'), 'key-update': tt('修改金鑰') };
+    if (e.k === 'admin') d.append(`${e.email || tt('本機')}：${e.action === 'users' ? tt('改帳號設定：{0}', [(e.diff && e.diff.length ? e.diff : (e.plan || []).map(x => x.join(' '))).join('、') || tt('（沒有變動）')]) : `${KA[e.action] || e.action} ${e.agent || ''}${e.note ? `（${e.note}）` : ''}`}`);
+    if (e.k === 'limit') { d.append(`${e.email || tt('本機')} → ${e.agent}：${e.reason}`); d.className = 'd warnc'; }
+    if (cls) d.className = 'd ' + cls;
+    const t = el('div', 't', fmtAbs(e.ts));
+    row.append(t, el('div', 'k', ''), d); row.children[1].append(el('span', 'badge', KIND[e.k] || e.k));
+    if (e.test) row.children[1].append(el('span', 'badge', tt('測試')));
+    box.append(row);
+  }
+}
+
+// ── SSH 連線：同事帳號的公鑰、登入／登出、被拒 ──
+$('#sshDays').onchange = () => loadSsh().catch(e => say(e.message));
+function tableOf(t, head, rows) {
+  t.innerHTML = '';
+  const tr = el('tr'); for (const h of head) tr.append(el('th', '', h)); t.append(el('thead')); t.tHead.append(tr);
+  const tb = el('tbody'); t.append(tb);
+  if (!rows.length) { const r = el('tr'), c = el('td', 'muted', tt('沒有資料')); c.colSpan = head.length; r.append(c); tb.append(r); return; }
+  for (const cells of rows) {
+    const r = el('tr');
+    cells.forEach((v, i) => { const c = el('td'); c.dataset.l = head[i]; if (v instanceof Node) c.append(v); else c.textContent = v ?? '—'; r.append(c); });
+    tb.append(r);
+  }
+}
+const who = (email, user) => { const s = el('span'); s.append(el('b', '', email || user)); if (email) s.append(el('span', 'muted mono', ' ' + user)); return s; };
+const keyLabel = (name, fp) => { const s = el('span'); s.append(name || tt('（不在目前清單）')); if (fp) { s.append(document.createElement('br'), el('span', 'muted mono small', fp)); } return s; };
+async function loadSsh() {
+  const d = await api(`api/admin/ssh?days=${$('#sshDays').value}`);
+  $('#sshHostNote').textContent = tt('連線指令：ssh <帳號>@{0}', [d.host]);
+  tableOf($('#sshMembers'), [tt('帳號'), tt('公鑰')], d.members.map(m => {
+    const ks = el('span');
+    if (m.keys == null) ks.append(el('span', 'muted', tt('讀不到')));
+    else if (!m.keys.length) ks.append(el('span', 'muted', tt('沒有（不能 SSH）')));
+    else m.keys.forEach((k, i) => { if (i) ks.append(document.createElement('br')); ks.append(`${k.comment || tt('（沒有註解）')} `, el('span', 'muted mono small', k.fp), k.addedAt ? el('span', 'muted small', tt(' · {0} 加入', [fmtAbs(k.addedAt)])) : ''); });
+    return [who(m.email, m.user), ks];
+  }));
+  tableOf($('#sshSessions'), [tt('帳號'), tt('來源'), tt('金鑰'), tt('登入'), tt('登出'), tt('時長')], d.sessions.map(s => {
+    const end = s.online ? el('b', 'okc', tt('連線中')) : s.unknownEnd ? el('span', 'muted', tt('不明')) : fmtAbs(s.end);
+    const span = s.end ? s.end - s.start : s.online ? Date.now() - s.start : null;
+    const dur = span == null ? '—' : span < 60000 ? tt('不到 1 分') : fmtDur(span);
+    return [who(s.email, s.user), el('span', 'mono', s.ip), keyLabel(s.key, s.fp), fmtAbs(s.start), end, dur];
+  }));
+  tableOf($('#sshFails'), [tt('時間'), tt('帳號'), tt('來源'), tt('原因')], d.failures.map(f =>
+    [fmtAbs(f.ts), who(f.email, f.user), el('span', 'mono', f.ip), f.fp ? keyLabel(tt('金鑰不在清單'), f.fp) : tt('沒有可用的金鑰')]));
+}
+
+
+// ── 金鑰中心（只有管理員本人）──
+let keyMeta = null;
+async function loadKeys() {
+  keyMeta = await api('api/admin/keys');
+  if (keyMeta.homeFile && $('#kHomeFile')) $('#kHomeFile').textContent = keyMeta.homeFile;
+  const own = $('#kOwner'); if (!own.options.length) { own.append(el('option', '', tt('（不綁帳號）'))); own.options[0].value = ''; for (const e of keyMeta.owners) { const o = el('option', '', e); o.value = e; own.append(o); } }
+  const sv = $('#kServices'); if (!sv.childNodes.length) for (const x of keyMeta.services) { const l = el('label'); const c = el('input'); c.type = 'checkbox'; c.value = x.name; c.checked = x.name === keyMeta.services[0]?.name; l.append(c, ' ' + x.label); sv.append(l); }
+  const rl = $('#kRole'); if (!rl.options.length) for (const r of keyMeta.roles) { const o = el('option', '', { agent: tt('agent（一般）'), readonly: tt('readonly（唯讀）'), admin: tt('admin（可刪別人寫的）') }[r] || r); o.value = r; rl.append(o); }
+  tableOf($('#keyTable'), [tt('金鑰'), tt('擁有者'), tt('服務'), tt('角色'), tt('狀態'), tt('最後使用'), tt('次數'), ''], keyMeta.keys.map(k => {
+    const name = el('span'); name.append(el('b', '', k.name || k.agentId), document.createElement('br'), el('span', 'muted mono small', k.prefix + '…'));
+    if (k.source && k.source !== 'issued') name.append(' ', el('span', 'badge', tt('匯入')));
+    const st = !k.enabled ? el('span', 'err', tt('已撤銷')) : !k.ownerActive ? el('span', 'err', tt('擁有者已停用')) : k.expiresAt && k.expiresAt < Date.now() ? el('span', 'err', tt('已過期')) : el('span', 'okc', tt('有效') + (k.expiresAt ? tt('（到 {0}）', [new Date(k.expiresAt).toLocaleDateString('zh-TW')]) : ''));
+    const btn = el('button', 'btn ' + (k.enabled ? 'danger' : ''), k.enabled ? tt('撤銷') : tt('恢復'));
+    btn.onclick = async () => {
+      if (k.enabled && !await ask(tt('撤銷「{0}」？立即生效，用這把金鑰的服務會被拒絕。', [k.name || k.agentId]), { yes: tt('撤銷'), danger: true })) return;
+      try { await api(`api/admin/keys/${k.id}/${k.enabled ? 'revoke' : 'enable'}`, {}); loadKeys(); } catch (e) { say(e.message); }
+    };
+    return [name, k.owner || '—', k.services.join('、'), k.role, st, k.lastUsedAt ? ago(k.lastUsedAt) : '—', String(k.useCount || 0), btn];
+  }));
+  const { audit } = await api('api/admin/keys/audit?limit=200');
+  const R = { ok: tt('放行'), revoked: tt('已撤銷'), expired: tt('已過期'), wrong_service: tt('服務不符'), owner_disabled: tt('擁有者已停用'), unknown: tt('不認得的金鑰') };
+  tableOf($('#keyAudit'), [tt('時間'), tt('金鑰'), tt('服務'), tt('結果'), tt('來源')], audit.map(a => {
+    const r = a.result.startsWith('admin:') ? { 'admin:issue': tt('發行'), 'admin:revoke': tt('撤銷'), 'admin:enable': tt('恢復'), 'admin:update': tt('修改') }[a.result] || a.result : (R[a.result] || a.result);
+    return [fmtAbs(a.ts), a.agentId || a.note || '—', a.service || '—', el('span', a.result === 'ok' || a.result.startsWith('admin:') ? '' : 'err', r), a.caller || '—'];
+  }));
+}
+$('#kIssue').onclick = async () => {
+  const b = $('#kIssue'), m = $('#kMsg'); b.disabled = true; m.className = 'msg small'; m.textContent = '';
+  const services = [...document.querySelectorAll('#kServices input:checked')].map(x => x.value);
+  const exp = $('#kExpires').value ? new Date($('#kExpires').value + 'T23:59:59').getTime() : null;
+  try {
+    const r = await api('api/admin/keys/issue', { agentId: $('#kAgent').value.trim(), name: $('#kName').value.trim(), owner: $('#kOwner').value,
+      services, role: $('#kRole').value, expiresAt: exp, install: $('#kInstall').checked && Boolean($('#kOwner').value) });
+    const box = $('#kNew'); box.hidden = false; box.innerHTML = '';
+    box.append(el('div', 'small', tt('新金鑰（只顯示這一次，關掉就看不到了）：')), el('code', '', r.key));
+    const cp = el('button', 'btn', tt('複製')); cp.style.marginLeft = '8px'; cp.onclick = () => navigator.clipboard?.writeText(r.key).then(() => { cp.textContent = tt('已複製'); }); box.append(cp);
+    box.append(el('div', 'small ' + (r.installError ? 'err' : 'muted'), r.installed ? tt('已放進擁有者家目錄（{0}）。', [keyMeta?.homeFile || '~/.config/agent-web/service-key']) : r.installError ? tt('沒有放進家目錄：') + r.installError : tt('沒有放進家目錄。')));
+    $('#kAgent').value = ''; $('#kName').value = '';
+    loadKeys();
+  } catch (e) { m.className = 'msg small err'; m.textContent = e.message; }
+  finally { b.disabled = false; }
+};
+
+// ── 開始 ──
+(async () => {
+  try {
+    const me = await api('api/agents');
+    if (!me.admin && !me.viewer && !me.keyAdmin) return gate(tt('這個帳號沒有管理權限'), false);
+    // 金鑰管理員（不是管理員也不是唯讀監控）：只有「金鑰」這一頁
+    KEYONLY = !me.admin && !me.viewer;
+    READONLY = !me.admin && !KEYONLY;
+    if (READONLY) document.body.classList.add('ro');
+    $('#keysTab').hidden = !me.keyAdmin || !me.email;
+    if (KEYONLY) { for (const b of document.querySelectorAll('nav [data-tab]')) b.hidden = b.dataset.tab !== 'keys'; tab = 'keys'; }
+  } catch { return; }
+  $('#app').hidden = false;
+  const t = location.hash.slice(1);
+  if (TABS.includes(t) && !(t === 'keys' && $('#keysTab').hidden) && !(KEYONLY && t !== 'keys')) tab = t;
+  for (const b of document.querySelectorAll('nav [data-tab]')) b.classList.toggle('on', b.dataset.tab === tab);
+  for (const k of TABS) $('#tab-' + k).hidden = k !== tab;
+  load();
+  setInterval(() => { if (tab === 'overview' && !document.hidden) loadOverview().catch(() => {}); }, 15000);
+})();
+</script>
+<dialog id="askDlg">
+  <form method="dialog">
+    <h2 id="askTitle" hidden></h2>
+    <p class="msg" id="askMsg"></p>
+    <div class="row">
+      <button type="button" class="btn" id="askNo" hidden>取消</button>
+      <button type="button" class="btn primary" id="askYes">知道了</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

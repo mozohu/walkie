@@ -1,0 +1,4 @@
+[
+  { "id": "claude", "name": "Claude Code", "provider": "claude", "bin": "/home/you/.local/bin/claude" },
+  { "id": "codex", "name": "Codex", "provider": "codex", "bin": "/usr/local/bin/codex" }
+]

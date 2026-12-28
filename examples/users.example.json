@@ -1,0 +1,27 @@
+[
+  {
+    "email": "you@example.com",
+    "home": "/home/you",
+    "agents": [
+      { "id": "you-claude", "name": "Claude Code", "provider": "claude", "bin": "/home/you/.local/bin/claude" },
+      { "id": "you-codex", "name": "Codex", "provider": "codex", "bin": "/usr/local/bin/codex", "cwd": "projects" }
+    ]
+  },
+  {
+    "email": "alice@example.com",
+    "home": "/home/alice",
+    "role": "user",
+    "groups": ["ops"],
+    "agents": [
+      { "id": "alice-claude", "name": "Alice Claude Code", "provider": "claude", "bin": "/usr/local/bin/claude" }
+    ]
+  },
+  {
+    "email": "bob@example.com",
+    "home": "/home/bob",
+    "role": "viewer",
+    "agents": [
+      { "id": "bob-claude", "name": "Bob Claude Code", "provider": "claude", "bin": "/usr/local/bin/claude", "permission": "ask" }
+    ]
+  }
+]

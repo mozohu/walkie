@@ -1,0 +1,52 @@
+#!/usr/bin/python3 -I
+"""agent-web 的群組同步（root 擁有，裝在 /usr/local/lib/agent-web/groups；服務帳號經 sudo 執行，sudoers 只准這一支）。
+stdin：{"groups": {"<代號>": ["<linux 帳號>", ...]}}
+- 每個代號一個 Linux 群組 awg-<代號>，成員設成清單裡的人（只收 agentweb-users 群組的帳號，其他一律忽略）。
+- 成員空的群組＝把人移出（agent-web 會把它管過、但設定裡已經沒人的群組送空清單）。
+- prune=true（只有正式服務開 GROUPS_PRUNE=1）：清單裡沒有的 awg-* 群組也清空成員（不刪群組、不刪資料夾，免得誤刪資料）；
+  測試實例不開，不會動到正式服務的群組。
+- 資料夾 <BASE>/<代號>/：主人＝服務帳號、群組 awg-<代號>、2750（組員唯讀、新檔沿用群組）。
+  BASE 在 run-as-setup.sh 安裝時換成 AGENT_WEB_GROUPS_DIR（root 決定，呼叫端改不了）。
+stdout：{"groups": {...實際成員}, "changedUsers": [...成員有變動的帳號]}"""
+import grp, json, os, pwd, re, subprocess, sys
+SVC = os.environ.get('SUDO_USER') or sys.exit('要經 sudo 由服務帳號執行')
+BASE = '/srv/agent-web/groups'   # run-as-setup.sh 安裝時換成 AGENT_WEB_GROUPS_DIR
+data = json.load(sys.stdin)
+want = data.get('groups') or {}
+try: allowed = set(grp.getgrnam('agentweb-users').gr_mem)
+except KeyError: sys.exit('沒有 agentweb-users 群組')
+out, changed = {}, set()
+def members(g):
+    try: return set(grp.getgrnam(g).gr_mem)
+    except KeyError: return None
+for key, users in want.items():
+    if not re.fullmatch(r'[a-z0-9-]{1,24}', key): sys.exit(f'群組代號不對：{key}')
+    g = 'awg-' + key
+    target = sorted({u for u in users if u in allowed})
+    cur = members(g)
+    if cur is None: subprocess.run(['groupadd', g], check=True); cur = set()
+    if cur != set(target):
+        subprocess.run(['gpasswd', '-M', ','.join(target), g], check=True, stdout=subprocess.DEVNULL)
+        changed |= cur ^ set(target)
+    d = os.path.join(BASE, key)
+    # ★這支以 root 跑，chown／chmod 預設會跟著 symlink 走。BASE 由 root 擁有（服務帳號放不進 symlink）、
+    # 目錄一律先 lstat 確認是真目錄，chown 用 follow_symlinks=False
+    os.makedirs(BASE, exist_ok=True)
+    if os.path.islink(BASE): sys.exit(f'{BASE} 是 symlink，拒絕')
+    os.chown(BASE, 0, 0, follow_symlinks=False); os.chmod(BASE, 0o755)
+    if os.path.lexists(d) and not (os.path.isdir(d) and not os.path.islink(d)): sys.exit(f'{d} 不是真目錄，拒絕')
+    if not os.path.isdir(d):
+        os.mkdir(d, 0o2750)
+        idx = os.path.join(d, 'INDEX.md')
+        fd = os.open(idx, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with os.fdopen(fd, 'w') as f: f.write(f'# 群組 {key} 的共用知識\n\n（只有這個群組的人讀得到。每行一則，跟問題有關就打開讀。）\n')
+        os.chown(idx, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid, follow_symlinks=False)
+    dfd = os.open(d, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try: os.fchown(dfd, pwd.getpwnam(SVC).pw_uid, grp.getgrnam(g).gr_gid); os.fchmod(dfd, 0o2750)
+    finally: os.close(dfd)
+    out[key] = target
+for g in (grp.getgrall() if data.get('prune') is True else []):
+    if g.gr_name.startswith('awg-') and g.gr_name[4:] not in want and g.gr_mem:
+        changed |= set(g.gr_mem)
+        subprocess.run(['gpasswd', '-M', '', g.gr_name], check=True, stdout=subprocess.DEVNULL)
+print(json.dumps({'groups': out, 'changedUsers': sorted(changed)}, ensure_ascii=False))
